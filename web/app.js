@@ -3874,7 +3874,7 @@ function tryList() {
 el('settings-btn').onclick = () => { unpop(); umFocus = null; tryList(); WzSheet.open(el('settings')); showWizards(false); if (!box || !box.ok) loadSwitches(); };
 
 // ---------- 0.19: 'Tracker updated · Reload' when the server runs another version than this page (healthz every 2 min) ----------
-const PAGE_VERSION = '0.65.0';
+const PAGE_VERSION = '0.65.1';
 function newerBar(v) {
   let b = el('newer');
   if (!b) {
@@ -4027,7 +4027,7 @@ setInterval(() => { const b = el('selfupd'); if (!document.hidden && b && !b.hid
 if (!window.WizardApp || WizardApp.version !== 1) {
   say('Wizard system functions are unavailable. Open this preview through Wizard.', 'error');
 } else {
-  WizardApp.ready({ name: 'wizardos-tracker', version: '0.65.0' });
+  WizardApp.ready({ name: 'wizardos-tracker', version: '0.65.1' });
   if (/^#(updates|wizards)$/.test(location.hash)) setTimeout(() => openUM(), 300);
 }
 markView();
@@ -4084,6 +4084,11 @@ const tick = () => { if (quiet() && Date.now() - lastLoad > 20000) load(view, vi
 window.addEventListener('focus', tick);
 document.addEventListener('visibilitychange', tick);
 setInterval(() => { if (quiet()) load(view, view !== 'all'); }, 30000);
+// 0.65.1 (Miguel, 29 Nov: 'Builder out of work' next to 8 items Building): the chip was read once at page load, so a
+// page left open kept the old answer for hours. Re-read it with the board, and when the page comes back to the front.
+const builderTick = () => { if (quiet()) api('api/builder').then(showBuilder).catch(() => {}); };
+setInterval(builderTick, 30000);
+document.addEventListener('visibilitychange', builderTick);
 el('reload').onclick = () => { if (!inflight) { load(view, true); loadSide(); loadTried(true); } };
 setInterval(() => { if (!document.hidden) loadTried(false); }, 60000);
 
