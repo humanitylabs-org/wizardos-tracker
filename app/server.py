@@ -35,7 +35,7 @@ DATA = Path(os.environ.get('DATA_DIR', ROOT / '.data'))
 PRIVATE = DATA / 'private'
 SOURCE_REPO = 'humanitylabs-org/wizardos-tracker'  # 0.16.1: moved from oscarhenrycollins/wizardos-tracker to the org
 APP_ID = 'wizardos-tracker'  # 0.13.7: id follows the name WizardOS Tracker (was wizard-os-tracker, before that board)
-VERSION = '0.64.0'
+VERSION = '0.65.0'
 USER_AGENT = 'wizardos-tracker/' + VERSION + ' (+https://github.com/' + SOURCE_REPO + ')'
 GITHUB = os.environ.get('GITHUB_API', 'https://api.github.com').rstrip('/')
 DEFAULT_ORG = os.environ.get('BOARD_DEFAULT_ORG', 'humanitylabs-org')
@@ -4768,7 +4768,10 @@ def _allowance(sv, now=None):
     resets, left = sv.get('quota_resets_at'), sv.get('quota_hours_left')
     day = _day(resets) if isinstance(resets, (int, float)) and resets > now else ''
     many = len(sv.get('quota_accounts') or []) >= 2
-    u = (f'{int(round(used))}% used on the account with the most room' if many else f'{int(round(used))}% used')
+    # 0.65.0: 'the most room' only when it is true (29 Nov: it read 94% next to an account at 0%)
+    roomier = any(isinstance(a.get('used_pct'), (int, float)) and a['used_pct'] < used for a in sv.get('quota_accounts') or [])
+    u = (f'{int(round(used))}% used on the account in use' if many and roomier else
+         f'{int(round(used))}% used on the account with the most room' if many else f'{int(round(used))}% used')
     accts = _accounts_say(sv, now)
     reset_s = f'; resets {day}' if day else ''
     until = f' until it resets {day}' if day else ' until it resets'
@@ -4828,7 +4831,11 @@ def builder_bottlenecks(work, server, est):
     yes or no from a person), then how many items have waited more than a day when that row is at the limit; 'Nothing
     is holding the builder back.' only when no row is. A test box that was stuck (its tester had left without letting
     it go; the builder now frees such a box itself) is said in the test boxes row and is not a reason for another box:
-    the builder's tester_wait_pct no longer counts that time."""
+    the builder's tester_wait_pct no longer counts that time. 0.65.0 (Miguel, 29 Nov: the pop-up said 'Nothing to build
+    right now.' above a server and a Claude allowance at 'The limit'): with nothing queued nothing can be held back, so the
+    server, test box and Claude allowance rows read fine and say what they measured while it was busy (a stuck test box
+    still reads tight); the one sentence adds when new features would wait for the allowance, and the help line says the
+    builder is out of work."""
     if not work:
         return None
     pool, held = work.get('pool') or 0, work.get('held') or 0
@@ -4915,6 +4922,8 @@ def builder_bottlenecks(work, server, est):
             st = 'limit'
         if st == 'limit':
             say = f'Too small: {held_s}; {cpu}.' if limited else f'Too small for {nw} workers: {cpu}; {held_s}.'
+        if not pool and st != 'fine':   # 0.65.0: nothing queued, so nothing is held back now
+            st, say = 'fine', f'Idle now. While busy: {cpu}; {held_s}' + (f'; {"; ".join(extra)}' if extra else '') + '.'
         row('server', 'Server' + plan, st, say)
 
     # 4. test boxes
@@ -4939,6 +4948,8 @@ def builder_bottlenecks(work, server, est):
         elif leaks:
             say += f" A test box was stuck {'once' if leaks == 1 else f'{leaks} times'} this week" \
                    f" ({_stuck_word(sv.get('test_box_leak_min') or 0)} in all); that time is not counted here."
+        if not pool and st != 'fine' and not stuck_now:   # 0.65.0: nothing queued, so nothing waits for a box
+            st, say = 'fine', 'Nothing waits for one now. While busy: ' + say[0].lower() + say[1:]
         row('test_boxes', bname, st, say)
 
     # 5. people
@@ -4963,6 +4974,9 @@ def builder_bottlenecks(work, server, est):
 
     # 7. Claude allowance (0.59.0). Only when the builder server reports it.
     quota = _allowance(sv)
+    if quota and not pool and quota['status'] != 'fine':   # 0.65.0: nothing queued, so nothing waits on it now
+        quota = {**quota, 'idle_hold': quota['hold'], 'status': 'fine', 'hold': '',
+                 'say': 'Nothing waits on it now. ' + quota['say']}
     if quota:
         row('allowance', 'Claude allowance', quota['status'], quota['say'])
 
@@ -4996,7 +5010,9 @@ def builder_bottlenecks(work, server, est):
     waiting_limit = at('waiting')
     waited = f"{work['over_day']} of {work['waiting']}" if waiting_limit else ''
     if not pool:
-        slow = 'Nothing to build right now.' + (f' {held_s} a yes or no.' if at('people') else '')
+        slow = 'Nothing to build right now.' + (f' {held_s} a yes or no.' if at('people') else '') + \
+            (f" {quota['idle_hold'].replace(' are on hold', ' approved now would wait').replace(' is on hold', ' would wait')}"
+             if quota and quota.get('idle_hold') else '')
     elif order:
         slow = 'Slowest part: ' + full[order[0]]()
         if order[1:]:

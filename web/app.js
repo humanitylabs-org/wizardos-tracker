@@ -1479,8 +1479,9 @@ function workLine(b) {
   if (!w || !(me && me.connected)) { box.hidden = true; return; }
   const h = est ? est.hours : w.hours;
   const short = !w.pool ? 'out of work' : h == null ? `${w.pool} queued` : `${hoursWord(h)} of work`;
-  const svWord = sv && !sv.stale && SERVER_WORD[sv.verdict];
-  const c = make('button', 'bd-work-c' + (!b.running ? ' off' : w.stale || (sv && sv.verdict === 'upgrade') ? ' stale' : '')); c.type = 'button';
+  // 0.65.0 (Miguel, 29 Nov): out of work means nothing is held back, so no 'server too small' word or red chip then
+  const svWord = w.pool && sv && !sv.stale && SERVER_WORD[sv.verdict];
+  const c = make('button', 'bd-work-c' + (!b.running ? ' off' : w.stale || (w.pool && sv && sv.verdict === 'upgrade') ? ' stale' : '')); c.type = 'button';
   c.append(make('i', 'bd-work-dot'), make('b', '', 'Builder'), make('span', '', !b.running ? 'paused' : short + (svWord ? ' · ' + svWord : '')));
   const row = (k, v) => { const r = make('p', 'bd-work-r'); r.append(make('span', '', k), make('b', '', String(v))); return r; };
   const top = make('p', 'bd-work-s', `${w.pool} item${w.pool === 1 ? '' : 's'}` + (w.pool && h != null ? ` · ${aboutWord(h)}` : ''));
@@ -3873,7 +3874,7 @@ function tryList() {
 el('settings-btn').onclick = () => { unpop(); umFocus = null; tryList(); WzSheet.open(el('settings')); showWizards(false); if (!box || !box.ok) loadSwitches(); };
 
 // ---------- 0.19: 'Tracker updated · Reload' when the server runs another version than this page (healthz every 2 min) ----------
-const PAGE_VERSION = '0.64.0';
+const PAGE_VERSION = '0.65.0';
 function newerBar(v) {
   let b = el('newer');
   if (!b) {
@@ -4026,7 +4027,7 @@ setInterval(() => { const b = el('selfupd'); if (!document.hidden && b && !b.hid
 if (!window.WizardApp || WizardApp.version !== 1) {
   say('Wizard system functions are unavailable. Open this preview through Wizard.', 'error');
 } else {
-  WizardApp.ready({ name: 'wizardos-tracker', version: '0.64.0' });
+  WizardApp.ready({ name: 'wizardos-tracker', version: '0.65.0' });
   if (/^#(updates|wizards)$/.test(location.hash)) setTimeout(() => openUM(), 300);
 }
 markView();
