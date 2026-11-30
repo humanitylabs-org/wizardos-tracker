@@ -79,7 +79,7 @@ class Bottlenecks(unittest.TestCase):
         self.assertEqual((by['server']['status'], by['server']['say']), ('limit', 'Too small: jobs were held for resources 23% of the time; CPU busy 43% of the time.'))
         self.assertEqual(by['workers']['status'], 'tight')
         self.assertIn('the server row says why', by['workers']['say'])
-        self.assertEqual((out['slowest'], out['help']), ('Slowest part: the server. Jobs are held for resources 23% of the time.', 'A bigger server (KVM 8).'))
+        self.assertEqual((out['slowest'], out['help']), ('Slowest part: the server. Jobs are held for resources 23% of the time.', 'A bigger server (this one has 4 CPU, 16 GB).'))
         est, out, by = bn(s, spread, {**RES, 'held_pct': 8})
         self.assertEqual((by['server']['status'], by['server']['say']), ('fine', 'CPU busy 43% of the time; jobs were held for resources 8% of the time.'))
         self.assertEqual((by['workers']['status'], out['slowest']), ('fine', 'Nothing is holding the builder back.'))
@@ -102,7 +102,7 @@ class Bottlenecks(unittest.TestCase):
 class Words(unittest.TestCase):
     def test_version_and_tool(self):
         s = fresh()
-        self.assertEqual(s.VERSION, '0.66.0')
+        self.assertEqual(s.VERSION, '0.66.1')
         d = next(t for t in s.TOOLS if t['name'] == 'builder_status')['description']
         self.assertIn('whenever it holds a big share of the queue', d); self.assertIn('workers_enabled', d)
         self.assertIn('0.58.0', (ROOT / 'skill' / 'SKILL.md').read_text())

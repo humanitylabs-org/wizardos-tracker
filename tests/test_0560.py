@@ -55,7 +55,7 @@ class Bottlenecks(unittest.TestCase):
         out, by = bn(s, spread, {**RES, 'verdict': 'upgrade', 'busy_waits': 3})
         self.assertEqual((by['workers']['status'], by['server']['status']), ('tight', 'limit'))
         self.assertEqual(by['server']['say'], 'Too small for 4 workers: CPU busy 43% of the time; jobs were paused 3 times for it.')
-        self.assertEqual((out['slowest'], out['help']), ('Slowest part: the server. It is too small for 4 workers.', 'A bigger server (KVM 8).'))
+        self.assertEqual((out['slowest'], out['help']), ('Slowest part: the server. It is too small for 4 workers.', 'A bigger server (this one has 4 CPU, 16 GB).'))
         out, by = bn(s, spread, {**RES, 'all_workers_busy_pct': 30})
         self.assertEqual((by['workers']['status'], out['slowest']), ('fine', 'Nothing is holding the builder back.'))
         self.assertEqual(by['workers']['say'], 'All 4 were busy only 30% of the time.')
