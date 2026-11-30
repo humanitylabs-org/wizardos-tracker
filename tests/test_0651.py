@@ -17,7 +17,7 @@ class BuilderChipRefresh(unittest.TestCase):
         self.assertIn("document.addEventListener('visibilitychange', builderTick);", JS)
 
     def test_version(self):
-        self.assertIn("const PAGE_VERSION = '0.65.1';", JS)
+        self.assertIn("const PAGE_VERSION = '0.65.2';", JS)
 
 
 if __name__ == '__main__':

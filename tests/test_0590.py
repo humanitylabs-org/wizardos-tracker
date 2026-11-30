@@ -189,8 +189,8 @@ class Allowance(unittest.TestCase):
 class Versions(unittest.TestCase):
     def test_version(self):
         s = fresh()
-        self.assertEqual(s.VERSION, '0.65.1')
-        self.assertIn("const PAGE_VERSION = '0.65.1';", APPJS)
+        self.assertEqual(s.VERSION, '0.65.2')
+        self.assertIn("const PAGE_VERSION = '0.65.2';", APPJS)
 
 
 if __name__ == '__main__':

@@ -66,9 +66,9 @@ class Bottlenecks(unittest.TestCase):
         s = fresh()
         tight = {**RES, 'verdict': 'watch'}
         est, out, by = bn(s, WORK3, tight)                                             # limit = workers, server tight
-        self.assertEqual((est['limit'], by['server']['status'], out['help']), ('workers', 'tight', 'A bigger server (KVM 8).'))
+        self.assertEqual((est['limit'], by['server']['status'], out['help']), ('workers', 'tight', 'A bigger server (this one has 4 CPU, 16 GB).'))
         est, out, by = bn(s, WORK3, {**RES, 'mem_free_p5_mb': 1500})                   # tight for memory: same
-        self.assertEqual((by['server']['status'], out['help']), ('tight', 'A bigger server (KVM 8).'))
+        self.assertEqual((by['server']['status'], out['help']), ('tight', 'A bigger server (this one has 4 CPU, 16 GB).'))
         est, out, by = bn(s, {**WORK3, 'top_repo': 50}, tight)                         # one repo binds: not the server
         self.assertEqual((est['limit'], by['server']['status'], out['help']), ('one_repo', 'tight', 'Nothing right now; the queue is mostly one repo.'))
         est, out, by = bn(s, {**WORK3, 'repos': 1, 'top_repo': 10}, tight)             # too few repos bind: not the server
@@ -76,13 +76,13 @@ class Bottlenecks(unittest.TestCase):
         est, out, by = bn(s, WORK3, RES)                                               # server fine: nothing
         self.assertEqual((by['server']['status'], out['help']), ('fine', 'Nothing right now.'))
         est, out, by = bn(s, WORK3, {**RES, 'held_pct': 23})                           # the limit: as before
-        self.assertEqual((by['server']['status'], out['help']), ('limit', 'A bigger server (KVM 8).'))
+        self.assertEqual((by['server']['status'], out['help']), ('limit', 'A bigger server (this one has 4 CPU, 16 GB).'))
 
 
 class Words(unittest.TestCase):
     def test_version_and_tool(self):
         s = fresh()
-        self.assertEqual(s.VERSION, '0.65.1')
+        self.assertEqual(s.VERSION, '0.65.2')
         d = next(t for t in s.TOOLS if t['name'] == 'builder_status')['description']
         self.assertIn('up to three workers', d); self.assertIn('repo_workers', d)
         self.assertIn('0.58.0', (ROOT / 'skill' / 'SKILL.md').read_text())

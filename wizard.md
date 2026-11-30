@@ -5,7 +5,7 @@ renamed_from: [board, wizard-os-tracker]
 name: WizardOS Tracker
 type: view
 category: app
-version: 0.65.1
+version: 0.65.2
 summary: "The WizardOS team's build line: goals, features and bugs on GitHub. Install, sign in with GitHub, done."
 tags: [developer, productivity]
 license: GPL-3.0-only
@@ -166,6 +166,8 @@ Try it (0.14.0, Miguel): the **Try it** switch on a Human review row is the chan
 **0.36.5** (Miguel, 16 Nov) **Approve a core idea while it is still being sorted.** A Report or request idea about WizardOS sits under Waiting for approval from the start, but while the builder was still sorting it (label triage) its card had no Approve button, only Mark done. It now shows Approve / Decline there too for James or Miguel; once approved it says 'Approved · the builder files it in the right place, then starts', and the label carries over when the builder moves it.
 
 **0.36.6** (James, 17 Nov) **Building is back on Core features, and one way to finish a check.** The Core strip shows Build queue (approved, waiting for the builder) and **Building** (the builder is on it) as two stages again, so you can see whether the builder is working (its stats: approved → the builder starts, and the builder starts → handed off). In an item's sheet, the confirm popover (e.g. Works) stays inside the sheet at every panel width instead of running past its left edge (wizardos-tracker#102). An open bug or feature waiting for its check now has one finishing action, **Works**, which tags it Checked by you and closes it; Mark done is no longer shown next to it there (it stays for goals and items with no check question), and Works' confirm says it closes (wizardos-tracker#103).
+
+**0.65.2** (Oscar for Miguel, 30 Nov) **'Too small' only when jobs really waited.** Miguel: 'the box is too small only makes sense if stuff is consistently sitting in a queue because of resources'. The builder held jobs for resources in 25% of its samples while its oldest queued item was under an hour old, and the Server row said 'Too small' with 'A bigger server (KVM 8)' on a box that already is KVM 8. The builder now also reports `held_delayed_pct` (holds while queued work had waited 4+ hours, or a day), and that is what makes the Server row the limit (from 20%). Brief holds read 'Jobs were held briefly 25% of the time but nothing waited long: the server is fine.' A bigger server is suggested only when holds delayed work or memory runs short, and the help names the size it has now: 'A bigger server (this one has 8 CPU, 31 GB).' Builders that do not report it yet are read as before.
 
 **0.65.1** (Oscar for Miguel, 29 Nov) **The Builder chip stays current.** It was read once when the page opened, so a page left open kept saying 'out of work' hours after new work came in (Miguel saw it next to 8 items Building). It now re-reads the builder with the board every 30 seconds and when the page comes back to the front.
 
