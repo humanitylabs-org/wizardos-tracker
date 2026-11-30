@@ -49,14 +49,14 @@ class OneSentence(unittest.TestCase):
         out, by = rows(s, work={**WORK, **LATE}, res={**RES, **BOXES, **SERVER})
         self.assertEqual(out['slowest'], 'Slowest part: the server. Jobs are held for resources 21% of the time. '
                                          'Also at the limit: the 2 test boxes. 47 of 78 items have waited more than a day.')
-        self.assertEqual(out['help'], 'A bigger server (KVM 8). Another test box.')
+        self.assertEqual(out['help'], 'A bigger server (this one has 4 CPU, 16 GB). Another test box.')
         far = __import__('time').time() + 5 * 86400
         out, by = rows(s, work={**WORK, **LATE, 'held': 200},
                        res={**RES, **BOXES, **SERVER, 'quota_used_pct': 88, 'quota_pct_per_hour': 3, 'quota_hours_left': 4, 'quota_resets_at': far})
         self.assertTrue(out['slowest'].startswith('Slowest part: the Claude allowance. New features are on hold until it resets'), out['slowest'])
         self.assertTrue(out['slowest'].endswith('Also at the limit: the server, the 2 test boxes and a yes or no from a person. '
                                                 '47 of 78 items have waited more than a day.'), out['slowest'])
-        self.assertEqual(out['help'], 'Another Claude subscription for the builder, or a slower pace. A bigger server (KVM 8). '
+        self.assertEqual(out['help'], 'Another Claude subscription for the builder, or a slower pace. A bigger server (this one has 4 CPU, 16 GB). '
                                       'Another test box. A yes or no on the 200 items waiting.')
 
     def test_what_bounds_the_estimate_comes_before_the_server(self):
@@ -65,7 +65,7 @@ class OneSentence(unittest.TestCase):
         self.assertEqual(by['one_repo']['status'], 'limit')
         self.assertEqual(out['slowest'], 'Slowest part: wizard-ux. It has 140 of the items; it can get up to 3 workers whenever it holds '
                                          'a big share of the queue. Also at the limit: the server.')
-        self.assertEqual(out['help'], 'A bigger server (KVM 8).')
+        self.assertEqual(out['help'], 'A bigger server (this one has 4 CPU, 16 GB).')
 
     def test_only_the_wait_is_at_the_limit(self):
         s = fresh()
@@ -76,7 +76,7 @@ class OneSentence(unittest.TestCase):
         out, by = rows(s, work={**WORK, **LATE}, res={**RES, 'verdict': 'watch', 'test_box_verdict': 'watch'})
         self.assertEqual(out['slowest'], 'Items wait too long: 47 of 78 have waited more than a day. No single part is at its '
                                          'limit; the closest: the server, the 2 test boxes and the workers.')
-        self.assertEqual(out['help'], 'A bigger server (KVM 8).')
+        self.assertEqual(out['help'], 'A bigger server (this one has 4 CPU, 16 GB).')
         out, by = rows(s, work={**WORK, **LATE, 'top_repo': 65})     # one repo holds 43% of the queue: tight, named by its name
         self.assertEqual(by['one_repo']['status'], 'tight')
         self.assertTrue(out['slowest'].endswith('No single part is at its limit; the closest: wizard-ux.'), out['slowest'])
@@ -126,7 +126,7 @@ class OneSentence(unittest.TestCase):
                 if by['test_boxes']['status'] == 'limit':
                     self.assertIn('Another test box.', out['help'])
                 if by['server']['status'] == 'limit':
-                    self.assertIn('A bigger server (KVM 8).', out['help'])
+                    self.assertIn('A bigger server (this one has 4 CPU, 16 GB).', out['help'])
         self.assertGreater(seen, 100)
 
 
@@ -176,7 +176,7 @@ class StuckTestBox(unittest.TestCase):
 
 class Versions(unittest.TestCase):
     def test_version(self):
-        self.assertIn("VERSION = '0.66.0'", (ROOT / 'app/server.py').read_text())
+        self.assertIn("VERSION = '0.66.1'", (ROOT / 'app/server.py').read_text())
         self.assertIn('**0.60.0**', (ROOT / 'wizard.md').read_text())
 
 

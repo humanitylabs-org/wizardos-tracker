@@ -35,7 +35,7 @@ DATA = Path(os.environ.get('DATA_DIR', ROOT / '.data'))
 PRIVATE = DATA / 'private'
 SOURCE_REPO = 'humanitylabs-org/wizardos-tracker'  # 0.16.1: moved from oscarhenrycollins/wizardos-tracker to the org
 APP_ID = 'wizardos-tracker'  # 0.13.7: id follows the name WizardOS Tracker (was wizard-os-tracker, before that board)
-VERSION = '0.66.0'
+VERSION = '0.66.1'
 USER_AGENT = 'wizardos-tracker/' + VERSION + ' (+https://github.com/' + SOURCE_REPO + ')'
 GITHUB = os.environ.get('GITHUB_API', 'https://api.github.com').rstrip('/')
 DEFAULT_ORG = os.environ.get('BOARD_DEFAULT_ORG', 'humanitylabs-org')
@@ -4927,7 +4927,12 @@ RES_NUM = ('at', 'samples', 'since', 'hours', 'cpus', 'mem_total_mb', 'workers',
            'pace_items_per_h', 'pace_jobs', 'pace_worker_h_per_item', 'pace_hours',
            # 0.63.0 (Miguel, 27 Nov): pace_hours are WORKING hours (a job running; paused or held for the Claude
            # allowance does not count); pace_span_hours = the clock hours they took.
-           'pace_span_hours')
+           'pace_span_hours',
+           # 0.65.2 (Miguel, 30 Nov: 'the box is too small only makes sense if stuff is consistently sitting in a queue
+           # because of resources'): held_delayed_pct = the held_pct samples in which queued work had also waited long
+           # (oldest item long_wait_h+ hours, or one over a day); what says the box is the limit. held_any_pct = every
+           # hold while work was queued; wait_known_pct = samples that carry the queue's age.
+           'held_delayed_pct', 'held_any_pct', 'wait_known_pct', 'long_wait_h')
 RES_WORDS = {'verdict': ('fine', 'watch', 'upgrade', 'measuring'), 'test_box_verdict': ('fine', 'watch', 'add', 'measuring'),
              'box_h_source': ('measured', 'guess')}
 
@@ -5130,6 +5135,9 @@ def _stuck_word(minutes):
     return f'{m} min' if m < 60 else f'{m // 60} h' + (f' {m % 60} min' if m % 60 else '')
 
 
+SERVER_DELAY_WATCH = 5   # 0.65.2: held_delayed_pct from here is worth a look (the builder's own watch line)
+
+
 def builder_bottlenecks(work, server, est):
     """0.56.0 (Miguel, 25 Nov: 'the stats are too confusing... make it clear what the bottlenecks can be'): one named
     slowest part, a fixed checklist of what can slow the builder down (status fine | tight | limit | measuring, one plain
@@ -5140,8 +5148,10 @@ def builder_bottlenecks(work, server, est):
     all workers were busy 50%+ of the time AND the server and test boxes are fine (otherwise the real limit is one of
     them); tight when all busy 50%+. 0.57.0: with the resource-limited builder (workers_enabled reported) the row reads
     'Workers (up to 12, resource-limited)' with the busy count and is never the limit: the SERVER row is what says when
-    the box is the limit (jobs held for resources 20%+ of the time while work was queued = limit, help 'A bigger server
-    (KVM 8)'; 0.58.0: the same help also when the server row is tight and the estimate is not bound by one repo). SERVER — otherwise the builder's own verdict (upgrade = limit, watch = tight); also tight below
+    the box is the limit (jobs held for resources 20%+ of the time while work was queued = limit, help 'A bigger server';
+    0.65.2: with held_delayed_pct reported, only holds while queued work had waited long count, brief holds read 'held
+    briefly ... but nothing waited long', tight asks for a bigger server only when holds delayed work or memory is
+    short, and the help names the current size, never a plan; 0.58.0: the same help also when the server row is tight and the estimate is not bound by one repo). SERVER — otherwise the builder's own verdict (upgrade = limit, watch = tight); also tight below
     2 GB of free memory at the lowest or above 80% disk used. TEST BOXES — verdict add (or a test-box-bound estimate) =
     limit, watch or in use 50%+ = tight. PEOPLE — the limit when more finished items wait for a yes or no than the
     builder has left to build; tight from 5 waiting; they are outside the queue time. Server and test boxes read
@@ -5220,6 +5230,8 @@ def builder_bottlenecks(work, server, est):
         row('workers', wname, 'fine', f'All {nw} were busy only {_pct(busy)} of the time.')
 
     # 3. server
+    delayed = sv.get('held_delayed_pct') if sv else None
+    delayed = delayed if isinstance(delayed, (int, float)) else None
     plan = f" ({sv['cpus']} CPU, {round(sv['mem_total_mb'] / 1024)} GB)" if sv and sv.get('cpus') and sv.get('mem_total_mb') else ''
     mins = max(5, int(round(60 - (sv.get('hours') or 0) * 60))) if sv else None
     if not sv:
@@ -5231,8 +5243,15 @@ def builder_bottlenecks(work, server, est):
         paused = sv.get('busy_waits') or 0
         cpu = f"CPU busy {_pct(sv.get('cpu_busy_p50'))} of the time" if sv.get('cpu_busy_p50') is not None else 'CPU load not reported'
         held_pct = sv.get('held_pct')
-        if limited:   # 0.57.0: the gate holds jobs for resources; how often it did is the server's own measure
-            held_s = 'jobs were never held for resources' if not held_pct else f'jobs were held for resources {_pct(held_pct)} of the time'
+        brief = limited and delayed is not None and bool(held_pct) and delayed < SERVER_DELAY_WATCH
+        if limited and not held_pct:
+            held_s = 'jobs were never held for resources'
+        elif brief:   # 0.65.2: held for minutes while nothing waited long: not a sign of size
+            held_s = f'jobs were held briefly {_pct(held_pct)} of the time but nothing waited long'
+        elif limited and delayed is not None:
+            held_s = f'jobs were held for resources while work waited long {_pct(delayed)} of the time'
+        elif limited:   # 0.57.0: the gate holds jobs for resources; how often it did is the server's own measure
+            held_s = f'jobs were held for resources {_pct(held_pct)} of the time'
         else:
             held_s = 'jobs were never paused for it' if not paused else f'jobs were paused {paused} time{"s" if paused != 1 else ""} for it'
         extra = []
@@ -5243,10 +5262,13 @@ def builder_bottlenecks(work, server, est):
             extra.append(f'disk {int(round(disk))}% full')
         say = f'{cpu}; {held_s}' + (f'; {"; ".join(extra)}' if extra else '') + '.'
         st = 'limit' if sv.get('verdict') == 'upgrade' else 'tight' if sv.get('verdict') == 'watch' or extra else 'fine'
-        if limited and isinstance(held_pct, (int, float)) and held_pct >= 20 and pool:
+        counted = delayed if delayed is not None else held_pct   # 0.65.2: a builder that reports delay is read by it
+        if limited and isinstance(counted, (int, float)) and counted >= 20 and pool:
             st = 'limit'
         if st == 'limit':
             say = f'Too small: {held_s}; {cpu}.' if limited else f'Too small for {nw} workers: {cpu}; {held_s}.'
+        elif st == 'fine' and brief:
+            say = f'{held_s[0].upper()}{held_s[1:]}: the server is fine. {cpu}' + (f'; {"; ".join(extra)}' if extra else '') + '.'
         if not pool and st != 'fine':   # 0.65.0: nothing queued, so nothing is held back now
             st, say = 'fine', f'Idle now. While busy: {cpu}; {held_s}' + (f'; {"; ".join(extra)}' if extra else '') + '.'
         row('server', 'Server' + plan, st, say)
@@ -5325,7 +5347,9 @@ def builder_bottlenecks(work, server, est):
         else f'only {repos} repos have work, and a repo holds {rw} workers at most.',
         'test_boxes': lambda: f'{boxes}. Finished items wait for one.' if lim == 'test_boxes'
         else f"{boxes}. Testers waited for one {_pct(sv.get('tester_wait_pct') or 0)} of the time.",
-        'server': lambda: f"the server. Jobs are held for resources {_pct(sv.get('held_pct'))} of the time." if limited
+        'server': lambda: (f'the server. Jobs were held for resources while work waited long {_pct(delayed)} of the time.'
+                           if delayed is not None else
+                           f"the server. Jobs are held for resources {_pct(sv.get('held_pct'))} of the time.") if limited
         else f'the server. It is too small for {nw} workers.',
         'workers': lambda: f'the {nw} workers. All of them are busy most of the time.',
         'people': lambda: f'a yes or no from a person. {held_s} one.',
@@ -5361,8 +5385,14 @@ def builder_bottlenecks(work, server, est):
     if pool:
         # 0.58.0: with three workers allowed in a repo, one repo rarely binds; when the server is tight or the limit and
         # the queue is not bound by one repo (or too few repos), a bigger server is what would help
-        if by['server']['status'] == 'limit' or (by['server']['status'] == 'tight' and lim not in ('one_repo', 'repos')):
-            helps.append('A bigger server (KVM 8).')
+        # 0.65.2: tight counts for a bigger server only when holds delayed work or memory runs short (a builder that
+        # reports held_delayed_pct; CPUs at the gate's limit alone are a busy box, not a small one), and the help
+        # names the size it has now instead of a plan it may already be on (it said 'KVM 8' on the KVM 8 box)
+        mem = (sv or {}).get('mem_free_p5_mb')
+        size_tight = delayed is None or delayed >= SERVER_DELAY_WATCH or (isinstance(mem, (int, float)) and mem < 3000)
+        if by['server']['status'] == 'limit' or (by['server']['status'] == 'tight' and size_tight
+                                                 and lim not in ('one_repo', 'repos')):
+            helps.append(f'A bigger server (this one has {plan.strip()[1:-1]}).' if plan else 'A bigger server.')
         if by['test_boxes']['status'] == 'limit':
             helps.append('Another test box.')
         if by['workers']['status'] == 'limit':
