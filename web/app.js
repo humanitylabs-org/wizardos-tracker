@@ -594,6 +594,7 @@ function statsShown(on, animate) {
   if (!animate) { s.classList.add('still'); requestAnimationFrame(() => requestAnimationFrame(() => s.classList.remove('still'))); }
   s.classList.toggle('open', on); s.inert = !on;
   b.setAttribute('aria-expanded', String(on)); b.textContent = on ? 'Hide stats' : 'Show stats';
+  if (on && typeof loadShipped === 'function' && me) loadShipped(false);   // 0.66.0 (#159)
 }
 statsShown(store.get('board.stats') === true, false);
 el('stats-btn').onclick = () => { const on = el('stats-btn').getAttribute('aria-expanded') !== 'true'; store.set('board.stats', on); statsShown(on, true); };
@@ -1705,6 +1706,7 @@ function whereLine(i) {
   if (g === 'sorting' && i.pre_approved) return ['Approved · the builder files it in the right place, then starts', ''];
   if (g === 'sorting') return ['Sorting… the builder files it in the right place in a minute or two', ''];
   if (g === 'shipping') return [(i.kind === 'bug' && i.closed_at ? 'Fixed · ' : '') + (i.ship ? i.ship.text : 'Approved · checking releases…'), ''];
+  if (i.withdrawn) return [withdrawnText(i.withdrawn), ''];   // 0.66.0 (#161): who withdrew it and why
   if (g === 'done' && i.folded) return [i.ship.text, ''];   // 0.59.0: 'Folded into #N': built there, not done here
   if (g === 'done') return [i.ship ? i.ship.text : 'Done', 'done'];
   return ['', ''];
@@ -1772,6 +1774,8 @@ function itemCard(i) {
   if (dp) c.append(dp);
   const tag = checkTag(i);
   if (tag) c.append(tag);
+  const hw = howTag(i);   // 0.66.0 (#159): How it shipped
+  if (hw) c.append(...hw);
   const tr = triedLine(i, 'bd-hint bd-tried');   // 0.64.0 (#86)
   if (tr) c.append(tr);
   const rel = i.kind === 'bug' && i.shipped ? '' : releaseOf(i);   // 0.20: a bug's line already names it
@@ -2216,6 +2220,13 @@ function dropConfirm(i, b, reason) {
   yes.focus();
 }
 async function dropItem(i, reason) {
+  await switchOffHere(i);
+  const r = await api('api/drop', { repo: i.repo, number: i.number, reason });
+  unpop();
+  afterAct(i, i.kind === 'bug' ? 'Closed: not a bug / won’t fix.' : r.cleanup ? 'Dropped. Its switch is off; the builder removes its code.' : 'Dropped.');
+}
+// Its switch off on this Wizard first (Drop, Withdraw); nothing closes if that fails
+async function switchOffHere(i) {
   const t = tryState(i);
   const sw = i.switch && box && box.ok && box.switches[i.switch];
   if (sw && sw.on && !swLocked(sw)) {   // its switch off first; nothing closes if that fails
@@ -2225,9 +2236,128 @@ async function dropItem(i, reason) {
     try { const j = await appSwitchApi(t.swApp.id, { id: t.hit.id, on: false }); appSw[t.swApp.id] = { at: Date.now(), ok: true, status: 200, switches: j.switches.filter(x => x && x.id) }; }
     catch (e) { throw new Error(`Couldn’t turn its switch off in ${t.swApp.name} (${e.message || 'HTTP ' + (e.status || 'error')}). Nothing was closed.`); }
   }
-  const r = await api('api/drop', { repo: i.repo, number: i.number, reason });
-  unpop();
-  afterAct(i, i.kind === 'bug' ? 'Closed: not a bug / won’t fix.' : r.cleanup ? 'Dropped. Its switch is off; the builder removes its code.' : 'Dropped.');
+}
+// ---------- 0.66.0 (Miguel, 29 Nov 2026, wizardos-tracker#161): Withdraw your own item ----------
+// The same button for everyone on every open item; only the person who opened it (or their agent's person) can press
+// it, and everyone else sees why in place. Not merged: closes it, its open PRs and the builder's work. Merged behind its
+// switch: closes it and the builder removes the switch and code (no second show-and-tell). On for everyone: refused.
+function withdrawnText(w) {
+  return 'Withdrawn' + (w && w.by ? ' by ' + w.by : '') + (w && w.why ? ' · ' + w.why : '');
+}
+function withdrawBox(i, plan, w) {
+  const box = el('d-withdraw'); if (!box) return;
+  box.replaceChildren();
+  if (w) { box.hidden = false; box.append(make('p', 'bd-withdrawn', withdrawnText(w))); return; }
+  if (!plan || plan.mode === 'goal' || plan.mode === 'closed' || (i && i.state === 'closed' && plan.mode !== 'on')) { box.hidden = true; return; }
+  box.hidden = false;
+  const b = make('button', 'bd-mini bd-withdraw-b', 'Withdraw'); b.type = 'button';
+  const why = make('p', 'bd-why-s bd-withdraw-why');
+  if (!plan.can) { b.setAttribute('aria-disabled', 'true'); b.disabled = true; why.textContent = plan.why || ''; }
+  else { why.textContent = plan.say || ''; b.onclick = e => { e.preventDefault(); withdrawAsk(i, plan, b); }; }
+  box.append(b, why);
+}
+function withdrawAsk(i, plan, b) {
+  const f = make('form', 'bd-drop'); f.autocomplete = 'off'; f.noValidate = true;
+  const id = 'bd-wd-' + Math.random().toString(36).slice(2, 8);
+  const l = make('label', 'bd-fail-l', 'Why? (optional, one line)'); l.htmlFor = id;
+  const ta = make('input', 'wz-input'); ta.id = id; ta.maxLength = 300; ta.placeholder = 'e.g. Changed my mind: the old way is fine';
+  ta.addEventListener('keydown', e => e.stopPropagation());
+  const r = make('div', 'bd-askrow');
+  const no = make('button', 'bd-mini', 'Cancel'); no.type = 'button'; no.onclick = () => unpop();
+  const go = make('button', 'bd-mini bd-mini-go', 'Withdraw it'); go.type = 'submit';
+  const err = make('span', 'bd-why-s bd-drop-err'); err.setAttribute('role', 'status');
+  r.append(no, go); f.append(l, ta, r, err);
+  f.onsubmit = async e => {
+    e.preventDefault();
+    const done = busyOn(go); no.disabled = true; err.textContent = '';
+    try {
+      if (plan.mode === 'cleanup') await switchOffHere(i);
+      const res = await api('api/withdraw', { repo: i.repo, number: i.number, reason: ta.value.trim() });
+      unpop();
+      afterAct(i, res.cleanup ? 'Withdrawn. Its switch stays off; the builder removes its code.'
+        : 'Withdrawn' + (res.closed_prs && res.closed_prs.length ? ` and ${res.closed_prs.length} pull request${res.closed_prs.length > 1 ? 's' : ''} closed.` : '.'));
+    } catch (x) { err.textContent = x.message || 'Something went wrong. Try again.'; }
+    finally { done(); no.disabled = false; }
+  };
+  unpop(); pop(b, `Withdraw “${i.title}”?`, [plan.say || '', f]);
+  ta.focus();
+}
+// ---------- 0.66.0 (Miguel, 28 Nov 2026, wizardos-tracker#159): How it shipped ----------
+// Every merged item: On right away (a bug fix, no switch) or Behind a switch (its hand-back's Switch: line). Items whose
+// hand-back reads the other way get 'Check how it shipped' with two answers anyone on the team can tap.
+let shipped = null, shippedAt = 0;
+const shippedSaid = new Map();   // item id -> 'right' | 'other' answered on this page
+function howOf(i) { return (i && i.how) || (shipped && shipped.items && i && shipped.items[i.id]) || null; }
+function howTag(i, inDetail) {
+  const h = howOf(i); if (!h) return null;
+  const t = make('p', 'bd-hint bd-how bd-how-' + h.way, 'How it shipped: ' + h.text + (h.way === 'switch' && h.switch ? ' · ' + h.switch : '') + (h.moved ? ' · moved to features' : ''));
+  t.title = h.way === 'switch' ? 'Merged behind a Try new features switch, off until its final yes' : 'A fix that was on for everyone as soon as it merged';
+  const out = [t];
+  if (h.flag) out.push(shipCheck(i, h, inDetail));
+  return out;
+}
+function shipCheck(i, h, inDetail) {
+  const w = make('div', 'bd-shipchk');
+  const said = shippedSaid.get(i.id), a = h.answers || {};
+  const q = make('p', 'bd-shipchk-q');
+  q.append(make('b', '', 'Check how it shipped. '), document.createTextNode(h.flag.why + ' '));
+  const nums = make('span', 'bd-why-s', `Right as is ${a.right || 0} · Other way ${a.other || 0}`);
+  q.append(nums);
+  const row = make('div', 'bd-askrow');
+  const send = async (ans, b) => {
+    const done = busyOn(b);
+    try { await api('api/shipped/check', { repo: i.repo, number: i.number, answer: ans }); shippedSaid.set(i.id, ans); flash(b, 'Saved'); shippedAt = 0; loadShipped(true); }
+    catch (e) { flash(b, e.message || 'Couldn’t save it', true); }
+    finally { done(); }
+  };
+  const r1 = smallBtn('Right as is', b => send('right', b)), r2 = smallBtn('Should have been the other way', b => send('other', b));
+  if (said) (said === 'right' ? r1 : r2).setAttribute('aria-pressed', 'true');
+  row.append(r1, r2);
+  w.append(q, row);
+  return w;
+}
+async function loadShipped(force) {
+  if (!(me && me.connected) || (!force && Date.now() - shippedAt < 5 * 60000)) return;
+  shippedAt = Date.now();
+  try { shipped = await api('api/shipped'); }
+  catch (e) { shipped = { error: e.message }; }
+  drawShipped();
+  if (cache[view] && !typing()) render(cache[view]);
+}
+function waitRow(x) {
+  const li = make('li', 'bd-shipw');
+  const name = x.name || x.title || x.switch || x.item || '';
+  li.append(make('b', '', name), document.createTextNode(` · waited ${dur(x.waited_s) || '?'} · waits on ${x.waits_on}`));
+  if (x.why) li.append(make('span', 'bd-why-s', x.why));
+  return li;
+}
+function drawShipped() {
+  const box = el('shipped'); if (!box) return;
+  const s = shipped;
+  box.replaceChildren(make('h3', 'bd-ship-h', 'How it shipped · last 7 days'));
+  if (!s) { box.append(make('p', 'bd-meta', 'Loading…')); return; }
+  if (s.error) { box.append(make('p', 'bd-meta', 'Couldn’t read it: ' + s.error)); return; }
+  const line = (k, v, cls) => { const p = make('p', 'bd-ship-l' + (cls ? ' ' + cls : '')); p.append(document.createTextNode(k + ' '), make('b', '', String(v))); return p; };
+  box.append(line('On right away', s.on), line('Behind a switch', s.switch),
+    line('Switches added', s.added), line('Switches removed (said yes)', s.removed + (s.removed_dropped ? ` · ${s.removed_dropped} more removed after a no` : '')));
+  const nd = s.no_decision || [], sy = s.said_yes || [];
+  box.append(line('Switches with no decision pending', s.switches_error ? '?' : nd.length, nd.length ? 'warn' : ''));
+  if (s.switches_error) box.append(make('p', 'bd-why-s', 'The switch list could not be read: ' + s.switches_error));
+  if (nd.length) { const ul = make('ul', 'bd-shipws'); ul.append(...nd.map(waitRow)); box.append(ul); }
+  box.append(line('Said yes, switch still on', sy.length));
+  if (sy.length) { const ul = make('ul', 'bd-shipws'); ul.append(...sy.map(waitRow)); box.append(ul); }
+  const fl = s.flagged || [];
+  box.append(line('Check how it shipped', `${fl.length} flagged · ${s.answered || 0} answered · misfile rate ${s.rate == null ? '—' : s.rate + '%'}`));
+  if (fl.length) {
+    const ul = make('ul', 'bd-shipws');
+    for (const f of fl) {
+      const li = make('li', 'bd-shipw'), t = tapTarget('bd-part', () => openPart(f));
+      t.textContent = f.title; li.append(t, make('span', 'bd-part-r', `${repoName(f.repo)} #${f.number}`), shipCheck(f, { ...f, answers: f.answers }, false));
+      ul.append(li);
+    }
+    box.append(ul);
+  }
+  box.append(make('p', 'bd-why-s', 'Read from the builder’s hand-backs (Switch: line, bug or feature, Moved to features:). Same numbers for everyone; refreshed every 5 minutes.'));
 }
 // 0.27 (Miguel): 'Report something else' from inside testing: the Report sheet opens ON TOP of the pop-up (which keeps
 // its place and state), filled in with the app, a 'Found while testing <repo>#<n>' line and a one-tap screenshot of the
@@ -2668,6 +2798,8 @@ function openDetail(i, toAct) {
   if (i.group === 'answer' && i.question) { el('d-steps').hidden = false; el('d-steps').textContent = 'The builder asks: ' + i.question + ' Its full comment is below.'; }
   detailSwitch(i);
   detailTried(i);
+  detailHow(i);   // 0.66.0 (#159)
+  withdrawBox(i, null, i.withdrawn);   // 0.66.0 (#161): the item's own read (api/detail) says who may withdraw it
   detailGoal(i, null);
   detailAct(i);
   el('d-body').replaceChildren(make('p', 'bd-empty', 'Loading…'));
@@ -2769,6 +2901,14 @@ function fill(d) {
   for (const x of pendingReplies.get(d.id) || []) el('d-comments').append(x.li);   // still sending or unsent: keep it showing
   if (el('d-comments').children.length) el('d-comments-h').hidden = false;
   approveBox(openItem && openItem.id === d.id ? openItem : d, d);
+  const it = openItem && openItem.id === d.id ? { ...openItem, how: d.how || openItem.how, state: d.state } : d;
+  detailHow(it);
+  if (d.withdraw || d.withdrawn) withdrawBox(it, d.withdraw, d.withdrawn);
+}
+function detailHow(i) {
+  const box = el('d-how'); if (!box) return;
+  const parts = howTag(i, true);
+  box.hidden = !parts; box.replaceChildren(...(parts || []));
 }
 
 // ---------- 0.42.0 (Miguel, 20 Nov 2026): answer the builder and approve its blocked PR without leaving the Tracker ----------
@@ -3874,7 +4014,7 @@ function tryList() {
 el('settings-btn').onclick = () => { unpop(); umFocus = null; tryList(); WzSheet.open(el('settings')); showWizards(false); if (!box || !box.ok) loadSwitches(); };
 
 // ---------- 0.19: 'Tracker updated · Reload' when the server runs another version than this page (healthz every 2 min) ----------
-const PAGE_VERSION = '0.65.1';
+const PAGE_VERSION = '0.66.0';
 function newerBar(v) {
   let b = el('newer');
   if (!b) {
@@ -4027,7 +4167,7 @@ setInterval(() => { const b = el('selfupd'); if (!document.hidden && b && !b.hid
 if (!window.WizardApp || WizardApp.version !== 1) {
   say('Wizard system functions are unavailable. Open this preview through Wizard.', 'error');
 } else {
-  WizardApp.ready({ name: 'wizardos-tracker', version: '0.65.1' });
+  WizardApp.ready({ name: 'wizardos-tracker', version: '0.66.0' });
   if (/^#(updates|wizards)$/.test(location.hash)) setTimeout(() => openUM(), 300);
 }
 markView();
@@ -4077,7 +4217,7 @@ async function openLinked(fresh) {
   } catch (err) { say(`Couldn’t open ${id}: ${err.message}`, 'error'); }
 }
 window.addEventListener('hashchange', () => { if (ITEM_RE.test(location.hash)) openLinked(); });
-api('api/status').then(s => { show(s); needsBadge(); if (s.connected) { load(view); openLinked(true); loadSide(); loadTried(false); setTimeout(() => { for (const other of VIEWS) if (other !== view && !cache[other]) api('api/split?view=' + other).then(d => { cache[other] = d; if (other === 'goals') goalsBadge(); waitBadges(); goMine(); }).catch(() => {}); }, 600); } })
+api('api/status').then(s => { show(s); needsBadge(); if (s.connected) { load(view); openLinked(true); loadSide(); loadTried(false); if (el('stats-btn').getAttribute('aria-expanded') === 'true') loadShipped(false); setTimeout(() => { for (const other of VIEWS) if (other !== view && !cache[other]) api('api/split?view=' + other).then(d => { cache[other] = d; if (other === 'goals') goalsBadge(); waitBadges(); goMine(); }).catch(() => {}); }, 600); } })
   .catch(err => { el('loading').hidden = true; say(err.message, 'error'); });
 const quiet = () => me && me.connected && !document.hidden && !typing() && !sheetOpen() && !popFor;
 const tick = () => { if (quiet() && Date.now() - lastLoad > 20000) load(view, view !== 'all'); };
@@ -4091,6 +4231,9 @@ setInterval(builderTick, 30000);
 document.addEventListener('visibilitychange', builderTick);
 el('reload').onclick = () => { if (!inflight) { load(view, true); loadSide(); loadTried(true); } };
 setInterval(() => { if (!document.hidden) loadTried(false); }, 60000);
+// 0.66.0 (#159): How it shipped is read only while the stats are open (the server keeps it 5 minutes)
+const statsOpen = () => el('stats-btn').getAttribute('aria-expanded') === 'true';
+setInterval(() => { if (!document.hidden && statsOpen()) loadShipped(false); }, 60000);
 
 // ---------- 0.34.0 Needs you badge (switch needs-you-badge, humanitylabs-org/wizardos-tracker#87) ----------
 // The Wizard app badge shows how many items actually wait on the signed-in person (GET api/needs-you: the server's

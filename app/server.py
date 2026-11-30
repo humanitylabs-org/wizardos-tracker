@@ -35,7 +35,7 @@ DATA = Path(os.environ.get('DATA_DIR', ROOT / '.data'))
 PRIVATE = DATA / 'private'
 SOURCE_REPO = 'humanitylabs-org/wizardos-tracker'  # 0.16.1: moved from oscarhenrycollins/wizardos-tracker to the org
 APP_ID = 'wizardos-tracker'  # 0.13.7: id follows the name WizardOS Tracker (was wizard-os-tracker, before that board)
-VERSION = '0.65.1'
+VERSION = '0.66.0'
 USER_AGENT = 'wizardos-tracker/' + VERSION + ' (+https://github.com/' + SOURCE_REPO + ')'
 GITHUB = os.environ.get('GITHUB_API', 'https://api.github.com').rstrip('/')
 DEFAULT_ORG = os.environ.get('BOARD_DEFAULT_ORG', 'humanitylabs-org')
@@ -1975,6 +1975,9 @@ def _card(node, tab):
         pr = next((r for r in prs if r['state'] == 'open'), None) or next((r for r in prs if r['state'] == 'merged'), None) or (prs[0] if prs else None)
         out['pr'] = {'url': pr['url'], 'number': pr['number'], 'repo': pr['repo']} if pr else None
         out['delivers'], out['open_prs'] = delivered(node)          # 0.16: what to look for on this Wizard
+        if any(r['state'] == 'merged' for r in prs) and 'goal' not in labels:   # 0.66.0 (#159): How it shipped
+            kind = 'feature' if 'feature' in labels and 'bug' not in labels else 'bug'
+            out['how'] = how_shipped(kind, labels, _rows3((node.get('comments') or {}).get('nodes')), node.get('body'), out['id'])
         out['steps'] = test_steps([(((c.get('author') or {}).get('login') or ''), c.get('body') or '')
                                    for c in (node.get('comments') or {}).get('nodes') or []])
     return out
@@ -3880,6 +3883,8 @@ def _done_list(person, args):
                     mine=same_person(author, login, base), opener=person_of(author, base), ship=sh,
                     created_at=n.get('createdAt'), closed_at=n.get('closedAt'), state='closed',
                     state_reason=(n.get('stateReason') or '').lower() or None, labels=labels)
+        if WITHDRAWN_LABEL in {l.lower() for l in labels}:   # 0.66.0 (#161): who withdrew it and why
+            card['withdrawn'] = withdrawn_of(_rows3((n.get('comments') or {}).get('nodes')), base) or {'by': '', 'why': ''}
         if sh.get('folded'):   # 0.59.0: shown as 'Folded into #N', never counted as done
             card['folded'] = True
             card['folded_into'] = folded_into(labels, (n.get('comments') or {}).get('nodes'), base) or None
@@ -3948,6 +3953,326 @@ def _since_stats(out):
     ts = _since(iso)[1]
     items = [i for i in out.get('items', []) if counts_since(i.get('state'), i.get('closed_at'), ts)]
     return {**out, 'items': items, 'done': sum(1 for i in items if i['state'] == 'closed'), 'counted': len(items), 'since': iso}
+
+
+# ---------- 0.66.0 (Miguel, 28 Nov 2026, wizardos-tracker#159): How it shipped ----------
+# Changes reach For testers two ways: On right away (a bug fix, no switch) or Behind a switch (the hand-back's Switch:
+# line names one). Read from the builder's hand-back only: the Switch: line (shell tweak, app switch or words), the
+# bug/feature label and its 'Moved to features:' comment. A simple, honest check flags the ones that look misfiled:
+# a bug fix shipped on whose What changed says it adds a new control or place, or a switched feature whose What
+# changed only reads like a repair. Anyone on the team answers Right as is / Should have been the other way (a comment
+# on the item, so every box counts the same answers); those answers are the misfile rate.
+SHIPPED_SECONDS = 300          # the 7-day card is read at most once per 5 minutes per token, like /api/stats
+SHIPPED_DAYS = 7
+SWITCHES_SECONDS = 600         # the switch catalog and its linked items: at most every 10 minutes
+SWITCH_KEEP = {'wizard/try-feature-counts'}   # the builder's switch audit keeps this owner setting too
+MOVED_LINE = re.compile(r'(?im)^[\s>*_]*Moved to features:')
+AUDIT_MARK = re.compile(r'<!--\s*switch-audit:\s*([a-z0-9][a-z0-9-]*/[a-z0-9][a-z0-9-]*)\s*-->')
+NEW_THING = re.compile(r"\b(?:adds?|added|adding|introduces?|introduced|new)\b(?:\W+[\w'’-]+){0,4}?\W+"
+                       r"(?:buttons?|settings?|toggles?|screens?|pages?|tabs?|menus?|menu (?:entry|item)|options?|"
+                       r"gestures?|shortcuts?|panels?|dialogs?|pop-?ups?|fields?|actions?)\b", re.I)
+REPAIR = re.compile(r"\b(?:fix(?:es|ed)?|repair(?:s|ed)?|restor(?:es|ed)|broken|now works|works again|"
+                    r"no longer (?:breaks?|crash(?:es)?|fails?|hangs?|freezes?|jumps?|flickers?|(?:gets |is )?cut|opens? (?:on )?(?:a )?blank))\b", re.I)
+SOMETHING_NEW = re.compile(r"\b(?:new|adds?|added|can now|lets (?:you|the owner|people)|now (?:shows|has|offers|lists)|a (?:second|third) (?:view|tab|screen))\b", re.I)
+SHIP_ANSWER = re.compile(r'^How it shipped: (right as is|should have been the other way)\b[^\n]*?\(@([A-Za-z0-9-]+)\)', re.I | re.M)
+ANSWER_WORDS = {'right': 'right as is', 'other': 'should have been the other way'}
+_shipped = {}         # (token id, org) -> (time, answer)
+_ship_said = {}       # item id -> {person: (time, 'right'|'other')}: answers sent here, shown while GitHub catches up
+
+
+def _changed_text(said, first):
+    """The 'What changed' words of the builder's hand-back: the first one (a switched feature's build, before any
+    switch-removal hand-back) or the newest one."""
+    for body in (said if first else list(reversed(said))):
+        sec = _hand_sections(body)
+        if sec.get('what changed'):
+            return _say(sec['what changed'], 600)
+    return ''
+
+
+def misfile_flag(kind, way, changed):
+    """{should, why} when the hand-back's words don't match how it shipped, else None. Kept simple on purpose."""
+    if not changed:
+        return None
+    new = NEW_THING.search(changed)
+    if kind == 'bug' and way == 'on' and new:
+        return {'should': 'switch', 'why': f'Shipped on as a fix, but its hand-back says it adds something new (\u201c{new.group(0).strip()}\u201d).'}
+    if kind == 'feature' and way == 'switch' and not SOMETHING_NEW.search(changed) and REPAIR.search(changed):
+        return {'should': 'on', 'why': 'Behind a switch, but its hand-back only reads like a repair of something that already promised to work.'}
+    return None
+
+
+def ship_answers(rows, iid=None, now=None, base=None):
+    """Right as is / other way answers on an item: the newest per person (comments, plus answers sent here in the
+    last 10 minutes). -> {right, other, by: {person: answer}, verdict right|other|None}."""
+    by = {}
+    for login, body, _ in rows or []:
+        for m in SHIP_ANSWER.finditer(body or ''):
+            if login and login.lower() == m.group(2).lower():
+                by[person_of(login, base) or login] = 'right' if m.group(1).lower().startswith('right') else 'other'
+    now = now or time.time()
+    for who, (at, ans) in (_ship_said.get(iid) or {}).items() if iid else ():
+        if now - at < 600:
+            by[who] = ans
+    right, other = sum(1 for a in by.values() if a == 'right'), sum(1 for a in by.values() if a == 'other')
+    return {'right': right, 'other': other, 'by': by, 'verdict': 'other' if other > right else 'right' if right else None}
+
+
+def how_shipped(kind, labels, rows, body=None, iid=None, base=None):
+    """How a merged item reached For testers, from its hand-back. -> {way on|switch, text, switch, moved, flag, answers}
+    or None for goals, switch-removal cleanups and switch-audit decision items (they ship nothing new)."""
+    low = {str(l).lower() for l in labels or []}
+    if kind == 'goal' or REMOVE_LABEL in low or AUDIT_MARK.search(body or ''):
+        return None
+    said = [b for w, b, _ in rows or [] if (w or '').lower() in BUILDERS]
+    sw, how = switch_info(said, body)
+    name = sw or app_switch_line([b for _, b, _ in rows or []]) or how
+    way = 'switch' if name else 'on'
+    flag = misfile_flag(kind, way, _changed_text(said, way == 'switch'))
+    return {'way': way, 'text': 'Behind a switch' if way == 'switch' else 'On right away', 'switch': (name or '')[:80] or None,
+            'moved': any(MOVED_LINE.search(b) for b in said), 'flag': flag,
+            'answers': ship_answers(rows, iid, base=base) if flag else None}
+
+
+def first_merge(node):
+    """The earliest merge time (ISO) of the pull requests that link to an issue, or None. The earliest: a later
+    switch-removal PR also says Refs #N, and it is not when the change shipped."""
+    at = []
+    for t in (node.get('timelineItems') or {}).get('nodes') or []:
+        x = (t or {}).get('source') or (t or {}).get('subject')
+        if x and x.get('__typename') == 'PullRequest' and x.get('merged') and x.get('mergedAt'):
+            at.append(x['mergedAt'])
+    return min(at) if at else None
+
+
+SHIPPED_FIELDS = (' number title url body state stateReason createdAt closedAt author { login } repository { nameWithOwner }'
+                  ' labels(first: 20) { nodes { name } } comments(last: 12) { nodes { author { login } body createdAt } }'
+                  ' timelineItems(itemTypes: [CROSS_REFERENCED_EVENT, CONNECTED_EVENT], last: 40) { nodes {'
+                  '  ... on CrossReferencedEvent { source { __typename ... on PullRequest { merged mergedAt } } }'
+                  '  ... on ConnectedEvent { subject { __typename ... on PullRequest { merged mergedAt } } } } }')
+SHIPPED_PAGE = 'query($q: String!, $after: String) { ' + _PAGE % (100, SHIPPED_FIELDS) + ' }'
+YES_FIELDS = (' number title url labels(first: 20) { nodes { name } } repository { nameWithOwner }'
+              ' timelineItems(itemTypes: [LABELED_EVENT], last: 40) { nodes { ... on LabeledEvent { createdAt label { name } } } }')
+YES_PAGE = 'query($q: String!, $after: String) { ' + _PAGE % (100, YES_FIELDS) + ' }'
+_SW_ID = re.compile(r'^[a-z0-9][a-z0-9-]{0,39}/[a-z0-9][a-z0-9-]{0,63}$')
+_ISSUE_REF = re.compile(r'^(?:https://github\.com/)?(?:([A-Za-z0-9_.-]+)/)?([A-Za-z0-9_.-]+)(?:#|/issues/)(\d+)$')
+
+
+def _label_times(node, name):
+    return [e.get('createdAt') for e in (node.get('timelineItems') or {}).get('nodes') or []
+            if e and ((e.get('label') or {}).get('name') or '').lower() == name and e.get('createdAt')]
+
+
+def _waited(iso, now):
+    t = _ts(iso) if iso else None
+    return int(max(0, now - t)) if t else None
+
+
+def team_switches(token, org, base=None):
+    """The team's Try new features switches (wizard-ux web/tweaks/catalog.json, author wizard) and the items behind
+    each: [{id, name, issues: [{ref, state, reason, closed_at, labels}], audit_open}]. Three reads (the catalog, every
+    manifest in one GraphQL query, every linked item plus the open switch-audit items in another), 10-minute cache."""
+    def read():
+        ux = f'{org}/{PHONE_REPO}'
+        got = gh(token, 'GET', f'/repos/{ux}/contents/web/tweaks/catalog.json')
+        if not isinstance(got, dict) or got.get('encoding') != 'base64':
+            return None
+        cat = json.loads(base64.b64decode(got.get('content') or '').decode('utf-8', 'replace'))
+        ids = [x for x in cat.get('tweaks') or [] if isinstance(x, str) and x.startswith('wizard/') and _SW_ID.match(x) and x not in SWITCH_KEEP][:150]
+        if not ids:
+            return []
+        owner, name = ux.split('/')
+        q = ('query($o: String!, $r: String!) { repository(owner: $o, name: $r) { '
+             + ' '.join(f'm{n}: object(expression: "HEAD:web/tweaks/{i}/manifest.json") {{ ... on Blob {{ text }} }}' for n, i in enumerate(ids)) + ' } }')
+        repo = ((graphql(token, q, {'o': owner, 'r': name}).get('data') or {}).get('repository') or {})
+        out, refs = [], []
+        for n, i in enumerate(ids):
+            try:
+                man = json.loads(((repo.get(f'm{n}') or {}).get('text')) or '{}')
+            except ValueError:
+                man = {}
+            raw = man.get('issues') if isinstance(man.get('issues'), list) else ([man['issue']] if isinstance(man.get('issue'), str) else [])
+            mine = []
+            for r in raw:
+                m = _ISSUE_REF.match(str(r).strip()) if isinstance(r, str) else None
+                if m:
+                    full = f'{m.group(1) or org}/{m.group(2)}' if m.group(1) else f'{org}/{m.group(2)}'
+                    ref = f'{full}#{int(m.group(3))}'
+                    mine.append(ref)
+                    if ref not in refs:
+                        refs.append(ref)
+            out.append({'id': i, 'name': str(man.get('name') or i)[:80], 'refs': mine})
+        refs = refs[:200]
+        parts = []
+        for k, ref in enumerate(refs):
+            full, _, num = ref.partition('#')
+            o, r = full.split('/', 1)
+            if NAME.match(o) and NAME.match(r):
+                parts.append(f'i{k}: repository(owner: "{o}", name: "{r}") {{ issue(number: {int(num)}) {{ state stateReason closedAt labels(first: 20) {{ nodes {{ name }} }} }} }}')
+        parts.append('audit: search(query: $a, type: ISSUE, first: 50) { nodes { ... on Issue { body } } }')
+        data = graphql(token, 'query($a: String!) { ' + ' '.join(parts) + ' }',
+                       {'a': f'repo:{ux} is:issue is:open "switch-audit" in:body'}).get('data') or {}
+        state = {}
+        for k, ref in enumerate(refs):
+            it = ((data.get(f'i{k}') or {}).get('issue')) or None
+            if it:
+                state[ref] = {'ref': ref, 'state': (it.get('state') or '').lower(), 'reason': (it.get('stateReason') or '').lower() or None,
+                              'closed_at': it.get('closedAt'), 'labels': [l['name'].lower() for l in (it.get('labels') or {}).get('nodes') or []]}
+        audits = {m.group(1) for n in (data.get('audit') or {}).get('nodes') or [] if n for m in AUDIT_MARK.finditer(n.get('body') or '')}
+        for sw in out:
+            sw['issues'] = [state[r] for r in sw.pop('refs') if r in state]
+            sw['audit_open'] = sw['id'] in audits
+        return out
+    return _timed_get(('team-switches', _tid(token), org), read, SWITCHES_SECONDS)
+
+
+def switch_waits(switches, yes_open, now, base=None):
+    """-> (no decision pending, said yes but switch still on): [{switch, name, item?, since, waited_s, waits_on, why}].
+    A switch whose items are all closed (or that has none) and no open switch-audit item has no decision pending;
+    one whose item said yes (switch-default) but the switch is still there waits on the builder."""
+    base = base or policy_base()
+    core = (base.get('show_deciders') or POLICY_DEFAULT['show_deciders'])['core']
+    none_pending, yes_on, seen = [], [], set()
+    for n in yes_open:   # open items labelled switch-default: the builder still has to remove the switch
+        labels = [l['name'].lower() for l in (n.get('labels') or {}).get('nodes') or []]
+        since = max(_label_times(n, DEFAULT_LABEL) or [None], key=lambda x: x or '')
+        iid = f"{n['repository']['nameWithOwner']}#{n['number']}"
+        seen.add(iid)
+        yes_on.append({'item': iid, 'title': n.get('title'), 'url': n.get('url'), 'since': since, 'waited_s': _waited(since, now),
+                       'waits_on': 'the builder (it asked a question)' if any(l.startswith(BLOCKED_LABEL) for l in labels) else 'the builder',
+                       'why': 'Said yes; the builder removes the switch and leaves it on for everyone'})
+    for sw in switches or []:
+        iss = sw.get('issues') or []
+        if any(i['state'] == 'open' for i in iss) or sw.get('audit_open'):
+            continue
+        closed_at = max([i['closed_at'] for i in iss if i.get('closed_at')] or [None], key=lambda x: x or '')
+        yes = [i for i in iss if i['reason'] == 'completed' and (DEFAULT_LABEL in i['labels'] or APPROVED_LABEL in i['labels'])]
+        if yes:
+            if not any(i['ref'] in seen for i in yes):
+                yes_on.append({'switch': sw['id'], 'name': sw['name'], 'item': yes[-1]['ref'], 'since': closed_at, 'waited_s': _waited(closed_at, now),
+                               'waits_on': 'the builder', 'why': 'Said yes and closed, but the switch is still in Try new features'})
+            continue
+        none_pending.append({'switch': sw['id'], 'name': sw['name'], 'since': closed_at, 'waited_s': _waited(closed_at, now),
+                             'waits_on': f'the builder\u2019s switch audit (every 6 h), then {core}',
+                             'why': 'Not linked to any item' if not iss else 'Every item it belongs to is closed'})
+    return none_pending, yes_on
+
+
+def shipped_summary(nodes, now, days=SHIPPED_DAYS, base=None):
+    """The 7-day counts from issue nodes (SHIPPED_FIELDS): shipped each way (by first merge), switches removed (said
+    yes and closed), dropped switches removed, flagged items and the misfile rate, and every item's tag by id."""
+    since = now - days * 86400
+    items, on, sw, removed, dropped, flagged = {}, 0, 0, 0, 0, []
+    for n in nodes:
+        if not n or not n.get('repository'):
+            continue
+        repo = n['repository']['nameWithOwner']
+        iid = f"{repo}#{n['number']}"
+        low = [l['name'].lower() for l in (n.get('labels') or {}).get('nodes') or []]
+        closed_in = (n.get('state') or '').upper() == 'CLOSED' and (n.get('stateReason') or '').upper() == 'COMPLETED' and (_ts(n.get('closedAt')) or 0) >= since
+        if closed_in and DEFAULT_LABEL in low:
+            removed += 1
+        if closed_in and REMOVE_LABEL in low:
+            dropped += 1
+        if 'goal' in low:
+            continue
+        merged = first_merge(n)
+        if not merged or (_ts(merged) or 0) < since:
+            continue
+        kind = 'feature' if 'feature' in low and 'bug' not in low else 'bug'
+        h = how_shipped(kind, low, _rows3((n.get('comments') or {}).get('nodes')), n.get('body'), iid, base)
+        if not h:
+            continue
+        on += h['way'] == 'on'
+        sw += h['way'] == 'switch'
+        items[iid] = {**h, 'kind': kind, 'merged_at': merged}
+        if h['flag']:
+            flagged.append({'id': iid, 'repo': repo, 'number': n['number'], 'title': n.get('title'), 'url': n.get('url'),
+                            'kind': kind, 'way': h['way'], 'switch': h['switch'], 'flag': h['flag'], 'answers': h['answers']})
+    answered = [f for f in flagged if (f['answers'] or {}).get('verdict')]
+    misfiled = sum(1 for f in answered if f['answers']['verdict'] == 'other')
+    return {'days': days, 'since': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(since)), 'on': on, 'switch': sw,
+            'added': sw, 'removed': removed, 'removed_dropped': dropped, 'flagged': flagged, 'answered': len(answered),
+            'misfiled': misfiled, 'rate': round(100 * misfiled / len(answered)) if answered else None, 'items': items}
+
+
+def shipped_view(person, args=None, agent=False):
+    """GET /api/shipped (MCP board_shipped): How it shipped, last 7 days. 5-minute cache (?refresh=1 asks again)."""
+    args = args or {}
+    _, acct = account_for(person, agent)
+    org = settings()['org']
+    key = (_tid(acct['token']), org)
+    with LOCK:
+        hit = _shipped.get(key)
+    if hit and not args.get('refresh') and time.time() - hit[0] < SHIPPED_SECONDS:
+        return _shipped_live(hit[1])
+    now = time.time()
+    base = policy_base()
+    day = time.strftime('%Y-%m-%d', time.gmtime(now - SHIPPED_DAYS * 86400))
+    def sws():
+        try:
+            return team_switches(acct['token'], org, base), None
+        except (Problem, ValueError, KeyError, TypeError) as e:
+            return None, (e.message if isinstance(e, Problem) else 'The switch list could not be read.')
+    with ThreadPoolExecutor(max_workers=3) as ex:   # three independent reads at once
+        f_nodes = ex.submit(_view_nodes, acct['token'], f'org:{org} is:issue -label:{FOLDED_LABEL} updated:>={day} sort:updated-desc',
+                            limit=STATS_MAX, query=SHIPPED_PAGE)
+        f_yes = ex.submit(_view_nodes, acct['token'], f'org:{org} is:issue is:open label:{DEFAULT_LABEL}', limit=100, query=YES_PAGE)
+        f_sw = ex.submit(sws)
+        nodes, _ = f_nodes.result()
+        yes_open, _ = f_yes.result()
+        switches, err = f_sw.result()
+    out = shipped_summary(nodes, now, base=base)
+    out['switches_error'] = err
+    if switches is None and not out['switches_error']:
+        out['switches_error'] = 'The switch list could not be read.'
+    out['no_decision'], out['said_yes'] = switch_waits(switches or [], yes_open, now, base)
+    out.update(computed_at=int(now), cache_seconds=SHIPPED_SECONDS)
+    with LOCK:
+        _shipped[key] = (now, out)
+    return _shipped_live(out)
+
+
+def _shipped_live(out):
+    """Answers sent here in the last 10 minutes count at once (GitHub's copy catches up)."""
+    if not _ship_said:
+        return out
+    flagged = []
+    for f in out.get('flagged') or []:
+        said = _ship_said.get(f['id'])
+        if said:
+            ans = dict(f['answers'] or {'by': {}})
+            by = dict(ans.get('by') or {})
+            by.update({w: a for w, (at, a) in said.items() if time.time() - at < 600})
+            r, o = sum(1 for a in by.values() if a == 'right'), sum(1 for a in by.values() if a == 'other')
+            f = {**f, 'answers': {'right': r, 'other': o, 'by': by, 'verdict': 'other' if o > r else 'right' if r else None}}
+        flagged.append(f)
+    answered = [f for f in flagged if (f['answers'] or {}).get('verdict')]
+    mis = sum(1 for f in answered if f['answers']['verdict'] == 'other')
+    return {**out, 'flagged': flagged, 'answered': len(answered), 'misfiled': mis,
+            'rate': round(100 * mis / len(answered)) if answered else None}
+
+
+def ship_check(person, args, agent=False):
+    """POST /api/shipped/check {repo, number, answer right|other}: anyone on the team says whether a flagged item
+    shipped the right way. One comment on the item (the newest answer per person counts)."""
+    _owner_request(args, agent, 'answer how an item shipped')
+    _, acct = account_for(person, agent)
+    full, number = _target(args)
+    answer = args.get('answer')
+    if answer not in ANSWER_WORDS:
+        raise Problem(400, 'answer must be right or other.')
+    login = acct.get('login') or ''
+    base = policy_base()
+    if not on_team(login, base):
+        raise Problem(403, 'Only the WizardOS team can answer this.', 'not_team')
+    who = person_of(login, base) or login
+    gh(acct['token'], 'POST', f'/repos/{full}/issues/{number}/comments',
+       {'body': f'How it shipped: {ANSWER_WORDS[answer]} \u2014 {who} (@{login})'})
+    iid = f'{full}#{number}'
+    with LOCK:
+        _ship_said.setdefault(iid, {})[who] = (time.time(), answer)
+    return {'id': iid, 'answer': answer, 'by': who, 'saved': True}
 
 
 # ---------- policy (Open -> Build -> Review: who does each step) and the builder switch ----------
@@ -5291,7 +5616,26 @@ def issue_detail(person, args):
         prs = answer_prs(acct, full, number, it) if any(l.startswith(BLOCKED_LABEL) for l in labels_low) else []
     except Problem:
         prs = []
-    return {'kind': kind, **goal, 'category': category(full, labels_low), 'approve_prs': prs,
+    extra = {}
+    if kind != 'goal':   # 0.66.0: How it shipped (#159) and Withdraw (#161) need the comments' markdown (one REST read)
+        base = policy_base()
+        raw_rows = gh(acct['token'], 'GET', f'/repos/{full}/issues/{number}/comments?per_page=100') if count else []
+        raw_rows = raw_rows if isinstance(raw_rows, list) else []
+        raw_it = gh(acct['token'], 'GET', f'/repos/{full}/issues/{number}')
+        body_md = (raw_it or {}).get('body') if isinstance(raw_it, dict) else ''
+        cat = category(full, labels_low, base)
+        k2 = 'bug' if cat == 'bug' else 'feature'
+        rows3 = _rows3(raw_rows)
+        pairs = [(w, b) for w, b, _ in rows3]
+        extra['withdraw'] = withdraw_for(acct, full, k2, it.get('state') or 'open', it.get('state_reason'), labels_low,
+                                         who(it) or '', body_md, pairs, acct.get('login') or '', base)
+        if WITHDRAWN_LABEL in labels_low:
+            extra['withdrawn'] = withdrawn_of(rows3, base) or {'by': '', 'why': ''}
+        merged_now = bool(MERGED_LABELS & set(labels_low)) or (it.get('state') == 'closed' and it.get('state_reason') == 'completed'
+                                                               and any((w or '').lower() in BUILDERS for w, _ in pairs))
+        if merged_now:
+            extra['how'] = how_shipped(k2, labels_low, rows3, body_md, f'{full}#{number}', base)
+    return {'kind': kind, **goal, **extra, 'category': category(full, labels_low), 'approve_prs': prs,
             'can_close': goal['can_close_goal'] if kind == 'goal' else same_person(who(it), acct.get('login') or ''),
             'close_rule': goal['close_rule'] if kind == 'goal' else f'Only {person_of(who(it)) or "whoever opened it"} can close this {kind}.',
             'id': f'{full}#{number}', 'repo': full, 'number': number, 'title': it.get('title'), 'url': it.get('html_url'),
@@ -5825,10 +6169,17 @@ def drop_item(person, args, agent=False):
         _ensure_label(acct, full, DROPPED_LABEL, 'cfd3d7', 'Dropped in the Tracker: not needed')
         if cleanup:
             _ensure_label(acct, full, CLEANUP_LABEL, 'c5def5', 'Dropped feature: the builder removes its switch and code')
+    after = _finish_drop(acct, full, number, names, [label] + ([CLEANUP_LABEL] if cleanup else []), body)
+    return {'id': f'{full}#{number}', 'repo': full, 'number': number, 'kind': cat, 'label': label, 'cleanup': cleanup,
+            'labels': _labels(after), 'state': after.get('state'), 'by': who, 'saved': True}
+
+
+def _finish_drop(acct, full, number, names, labels, body):
+    """0.66.0: the shared end of drop_item and withdraw_item: one comment (who and why), the labels, the stage labels
+    off, closed as not planned. -> the issue as GitHub has it now."""
     gh(acct['token'], 'POST', f'/repos/{full}/issues/{number}/comments', {'body': body})
-    _add_label(acct, full, number, label)
-    if cleanup:
-        _add_label(acct, full, number, CLEANUP_LABEL)
+    for lab in labels:
+        _add_label(acct, full, number, lab)
     for lab in STAGE_LABELS:
         if lab in names:
             try:
@@ -5840,8 +6191,191 @@ def drop_item(person, args, agent=False):
     with LOCK:
         _stats.clear()
         _ship.clear()
-    return {'id': f'{full}#{number}', 'repo': full, 'number': number, 'kind': cat, 'label': label, 'cleanup': cleanup,
-            'labels': _labels(after), 'state': after.get('state'), 'by': who, 'saved': True}
+        _shipped.clear()
+    return after
+
+
+# ---------- 0.66.0 (Miguel, 29 Nov 2026, wizardos-tracker#161): Withdraw your own item ----------
+# 'If I started a PR I should be able to kill it.' The person who opened an item (a person and their own agent are one
+# person; a builder copy belongs to whoever filed what it links to) withdraws it with no second approval:
+# - not merged yet: closed as not planned, its open pull requests (the builder's or the opener's) closed, builder work
+#   stops (stage labels off; the builder never picks a closed item);
+# - merged behind its switch (off for everyone else): label dropped + switch-cleanup, so the builder's dropped sweep
+#   files ONE switch-remove cleanup; the builder closes a switch-remove job after its hand-back with no show-and-tell;
+# - already on for everyone (switch-default, a feature merged with no switch, any bug fix, closed as done): refused,
+#   it falls back to the decider's normal yes or no.
+# Every withdrawn item shows who withdrew it and why (the comment; label withdrawn).
+WITHDRAWN_LABEL = 'withdrawn'
+WITHDRAWN_LINE = re.compile(r'^Withdrawn by (?P<who>[^(\n]+?) \(@(?P<login>[A-Za-z0-9-]+)\)[^\n]*(?:\n+Why: (?P<why>[^\n]+))?', re.M)
+
+
+def _rows3(rows):
+    """GraphQL or REST comments -> [(login, body, created)] oldest first."""
+    out = []
+    for c in rows or []:
+        if isinstance(c, dict):
+            out.append((((c.get('author') or c.get('user') or {}).get('login') or ''), c.get('body') or '',
+                        c.get('createdAt') or c.get('created_at')))
+    return out
+
+
+def withdrawn_of(rows, base=None):
+    """Who withdrew an item and why: the newest 'Withdrawn by <name> (@login)' comment that login wrote itself.
+    -> {by, login, why, at} or None."""
+    for login, body, at in reversed(rows or []):
+        m = WITHDRAWN_LINE.search(body or '')
+        if m and login and login.lower() == m.group('login').lower():
+            return {'by': person_of(login, base) or m.group('who').strip(), 'login': login,
+                    'why': (m.group('why') or '').strip()[:300], 'at': at}
+    return None
+
+
+def withdraw_plan(kind, state, state_reason, labels, switched, opener, viewer, decider='', base=None):
+    """What Withdraw does for this item, and whether this viewer (a team name) may press it. The same answer for
+    everyone except `can`/`why`. -> {mode close|cleanup|on|closed|goal, can, why, say, opener}.
+    switched: its hand-back names a switch. opener: the team person who opened it (None: nobody on the team)."""
+    low = {str(l).lower() for l in labels or []}
+    base = base or policy_base()
+    out = {'mode': 'close', 'can': False, 'why': '', 'say': '', 'opener': opener or ''}
+    if kind == 'goal':
+        return {**out, 'mode': 'goal', 'why': 'Goals are human-led: close a goal from its own card.'}
+    if state == 'closed' and (state_reason == 'not_planned' or low & {WITHDRAWN_LABEL, DROPPED_LABEL, WONTFIX_LABEL, FOLDED_LABEL}):
+        return {**out, 'mode': 'closed', 'why': 'It is already closed.'}
+    merged = bool(MERGED_LABELS & low) or state == 'closed'
+    on = merged if kind == 'bug' else (DEFAULT_LABEL in low or state == 'closed' or (merged and not switched))
+    if on:
+        why = ('Its fix is already on for everyone, so withdrawing can\u2019t take it back. To undo it, send a Report or '
+               'request; it goes the normal way.') if kind == 'bug' else (
+               f'It is already on for everyone, so withdrawing can\u2019t take it back. Taking it out falls back to '
+               f'{decider or "its decider"}\u2019s normal yes or no: send a request to remove it.')
+        return {**out, 'mode': 'on', 'why': why}
+    if merged:
+        out.update(mode='cleanup', say='It closes as not planned and its switch stays off for everyone. The builder '
+                   'removes the switch and its code; that cleanup needs no second show-and-tell.')
+    else:
+        out.update(mode='close', say='It closes as not planned, its open pull requests close and the builder stops work on it.')
+    if not opener:
+        out['why'] = 'Only the person who opened an item can withdraw it, and nobody on the team opened this one.'
+    elif (viewer or '').lower() != opener.lower():
+        out['why'] = f'Only {opener}, who opened it, or {PRONOUN_POSS.get(pronoun_of(opener, base), "their")} agent can withdraw it.'
+    else:
+        out['can'] = True
+    return out
+
+
+SWITCH_NONE = re.compile(r'(?im)^[ \t>*_`-]*switch[*_`]*\s*:[\s*_`]*(?:none|no)\b')
+
+
+def item_switched(names, builder_bodies, all_bodies, body):
+    """Did this item's change go in behind a switch? The hand-back's Switch: line (shell tweak, app switch or words);
+    a feature at show-and-tell with no line is behind one too (every feature merges switched off) unless a hand-back
+    says Switch: none."""
+    sw, how = switch_info(builder_bodies, body)
+    if sw or how or app_switch_line(all_bodies):
+        return True
+    return SHOW_LABEL in {str(n).lower() for n in names or []} and not any(SWITCH_NONE.search(b or '') for b in builder_bodies or [])
+
+
+def withdraw_for(acct, full, kind, state, state_reason, names, author, body, pairs, viewer, base):
+    """withdraw_plan for an item from what a read already has. pairs: [(login, body)] comments, oldest first."""
+    look = _author_lookup(acct)
+    opener = filer_person(full, author, body, base, look)
+    said = [b for w, b in pairs if (w or '').lower() in BUILDERS]
+    switched = item_switched(names, said, [b for _, b in pairs], body)
+    decider = show_decider(full, author, body, base, look) if kind == 'feature' else ''
+    return withdraw_plan(kind, state, state_reason, names, switched, opener, person_of(viewer, base) if viewer else '', decider, base)
+
+
+def _withdraw_facts(acct, full, number, cur, base, viewer):
+    names = _labels(cur)
+    cat = category(full, names, base)
+    kind = 'goal' if cat == 'goal' else 'bug' if cat == 'bug' else 'feature'
+    rows = _issue_comments(acct, full, number, cur.get('comments') or 0)
+    plan = withdraw_for(acct, full, kind, cur.get('state') or 'open', cur.get('state_reason'), names,
+                        (cur.get('user') or {}).get('login') or '', cur.get('body'), _comment_rows(rows), viewer, base)
+    return kind, names, plan
+
+
+def _close_linked_prs(acct, full, number, who, login, base):
+    """Close the open pull requests that link to this item: the builder's and the opener's own (anyone else's stay
+    open and are listed). -> (closed urls, kept [{url, why}])."""
+    try:
+        node = _read_issue(acct, full, number, True)
+    except Problem:
+        return [], []
+    org = full.split('/')[0].lower()
+    closed, kept = [], []
+    for p in node.get('prs') or []:
+        r = (p.get('repo') or full)
+        if p.get('state') != 'open' or r.split('/')[0].lower() != org:
+            continue
+        url = p.get('url') or f'https://github.com/{r}/pull/{p["number"]}'
+        try:
+            pr = gh(acct['token'], 'GET', f'/repos/{r}/pulls/{int(p["number"])}', cache=False)
+        except Problem as e:
+            kept.append({'url': url, 'why': e.message})
+            continue
+        if not isinstance(pr, dict) or pr.get('state') != 'open' or pr.get('merged_at'):
+            continue
+        author = ((pr.get('user') or {}).get('login') or '')
+        if not (is_builder_login(author, base) or same_person(author, login, base)):
+            kept.append({'url': url, 'why': f'opened by {person_of(author, base) or author}, not the builder or {who}'})
+            continue
+        try:
+            gh(acct['token'], 'POST', f'/repos/{r}/issues/{int(p["number"])}/comments',
+               {'body': f'Closed: {who} withdrew {full}#{number} in the Tracker.'})
+            gh(acct['token'], 'PATCH', f'/repos/{r}/pulls/{int(p["number"])}', {'state': 'closed'})
+            closed.append(url)
+        except Problem as e:
+            kept.append({'url': url, 'why': e.message})
+    return closed, kept
+
+
+def withdraw_item(person, args, agent=False):
+    """POST /api/withdraw {repo, number, reason?} (MCP board_withdraw: owner_request = the person's words): the person
+    who opened an item withdraws it (see withdraw_plan). reason: optional one line, saved with who withdrew it."""
+    _owner_request(args, agent, 'withdraw items')
+    _, acct = account_for(person, agent)
+    full, number = _target(args)
+    reason = args.get('reason') if isinstance(args.get('reason'), str) else ''
+    reason = re.sub(r'\s+', ' ', reason).strip()[:300]
+    login = acct.get('login') or ''
+    base = policy_base()
+    if not on_team(login, base):
+        raise Problem(403, 'Only the WizardOS team can withdraw items.', 'not_team')
+    cur = _current(acct, full, number)
+    kind, names, plan = _withdraw_facts(acct, full, number, cur, base, login)
+    if not plan['can']:
+        code = 403 if plan['mode'] in ('close', 'cleanup') else 409
+        raise Problem(code, plan['why'], {'close': 'not_opener', 'cleanup': 'not_opener'}.get(plan['mode'], plan['mode']))
+    who = person_of(login, base) or login
+    cleanup = plan['mode'] == 'cleanup'
+    closed_prs, kept_prs = ([], []) if cleanup else _close_linked_prs(acct, full, number, who, login, base)
+    body = f'Withdrawn by {who} (@{login}), who opened it.' + (f'\n\nWhy: {reason}' if reason else '')
+    if cleanup:
+        body += ('\n\nBuilder: its code is merged behind its switch, off for everyone else. Open a cleanup PR that '
+                 'removes the switch and its code (label switch-cleanup; the tick files the cleanup issue). No second '
+                 'show-and-tell: withdrawing was the decision.')
+    else:
+        body += '\n\nBuilder: stop work on this.' + (' Closed its open pull request' + ('s' if len(closed_prs) > 1 else '')
+                                                      + ': ' + ', '.join(closed_prs) + '.' if closed_prs else '')
+        if kept_prs:
+            body += ' Left open (not the builder\u2019s or ' + who + '\u2019s): ' + ', '.join(k['url'] for k in kept_prs) + '.'
+    _ensure_label(acct, full, WITHDRAWN_LABEL, 'ededed', 'Withdrawn in the Tracker by the person who opened it')
+    labels = [WITHDRAWN_LABEL]
+    if kind == 'feature':
+        _ensure_label(acct, full, DROPPED_LABEL, 'cfd3d7', 'Dropped in the Tracker: not needed')
+        labels.append(DROPPED_LABEL)
+    if cleanup:
+        _ensure_label(acct, full, CLEANUP_LABEL, 'c5def5', 'Dropped feature: the builder removes its switch and code')
+        labels.append(CLEANUP_LABEL)
+    after = _finish_drop(acct, full, number, names, labels, body)
+    with LOCK:
+        _decided[f'{full}#{number}'] = time.time()   # off the show-and-tell queue while search catches up
+        _needs.clear()
+    return {'id': f'{full}#{number}', 'repo': full, 'number': number, 'kind': kind, 'mode': plan['mode'],
+            'cleanup': cleanup, 'closed_prs': closed_prs, 'kept_prs': kept_prs, 'by': who, 'why': reason,
+            'labels': _labels(after), 'state': after.get('state'), 'say': plan['say'], 'saved': True}
 
 # ---------- 0.44.0 (Miguel, 21 Nov 2026): every feature gets ONE show-and-tell; Your decisions on top ----------
 # Features in every repo are built behind an off switch, tried by the builder's tester, merged switched off and labelled
@@ -6664,6 +7198,9 @@ TOOLS = [
     {'name': 'goal_status_set', 'description': "Post a goal's status for its owner (the goal's owners or James; an agent posts for its own person, who must be one of them). status: working = In progress, blocked = Blocked, review = Pending final review (the owner thinks it is done; James checks it and closes it or sends it back). The old color field still works (green/yellow = working, red = blocked). text: one or two sentences. Saved as a GitHub comment whose first line is 'Status: <status>'.", 'inputSchema': {'type': 'object', 'properties': {**ISSUE, 'status': {'type': 'string', 'enum': ['working', 'blocked', 'review']}, 'color': {'type': 'string', 'enum': ['working', 'blocked', 'review', 'green', 'yellow', 'red'], 'description': 'Old name for status (green/yellow = working, red = blocked).'}, 'text': {'type': 'string', 'minLength': 3, 'maxLength': 600}}, 'required': ['text']}},
     {'name': 'goal_status_get', 'description': "A goal's latest status (status working|blocked|review, words In progress / Blocked / Pending final review, text, who, when, stale after 7 days) and its whole status history, newest first.", 'inputSchema': {'type': 'object', 'properties': ISSUE}},
     {'name': 'board_drop', 'description': "Drop a feature (not needed) or close a bug as not a bug / won't fix, only when a human on the team asked (pass their words). reason: their short reason (3-300 characters), saved in the comment with who said it. Closes it as not planned with label dropped (feature) or wontfix (bug); a feature already merged behind its switch also gets switch-cleanup, so the builder removes the switch and its code. Turn its Try it switch off first.", 'inputSchema': {'type': 'object', 'properties': {**ISSUE, 'reason': {'type': 'string', 'minLength': 3, 'maxLength': 300}, **ASKED}, 'required': ['reason', 'owner_request']}},
+    {'name': 'board_withdraw', 'description': "Withdraw an item your person opened (a person and their own agent are one person), only when they asked (pass their words as owner_request; reason: their optional one line). Not merged yet: closes it as not planned, closes its open pull requests and stops builder work. Merged behind its switch (off for everyone else): closes it and labels dropped + switch-cleanup, so the builder removes the switch and its code with no second show-and-tell. Already on for everyone (switch-default, merged with no switch, or a shipped bug fix): refused; that falls back to the decider's normal yes or no. Everyone sees who withdrew it and why.", 'inputSchema': {'type': 'object', 'properties': {**ISSUE, 'reason': {'type': 'string', 'maxLength': 300}, **ASKED}, 'required': ['owner_request']}},
+    {'name': 'board_shipped', 'description': "How it shipped, last 7 days: counts shipped On right away (bug fix, no switch) vs Behind a switch (from the builder's hand-back Switch: line), switches added vs removed (said yes), switches with no decision pending (should be 0) and said yes but switch still on (each with how long it waited and who it waits on), and flagged items that look misfiled with their Right as is / other way answers (misfile rate). 5-minute cache; refresh true asks again.", 'inputSchema': {'type': 'object', 'properties': {'refresh': {'type': 'boolean'}}}},
+    {'name': 'board_ship_check', 'description': "Answer a 'Check how it shipped' flag for your person, only when they said it (pass their words as owner_request): answer right (Right as is) or other (Should have been the other way). Posted as a comment; the newest answer per person counts in the misfile rate.", 'inputSchema': {'type': 'object', 'properties': {**ISSUE, 'answer': {'type': 'string', 'enum': ['right', 'other']}, **ASKED}, 'required': ['answer', 'owner_request']}},
     {'name': 'decisions_list', 'description': "The show-and-tell queue: features waiting for a yes or no from your person (the decider: James for core repos, the person who filed it for app repos; an agent's filing belongs to its person). Each item has id, title, pitch (two plain lines from the builder's Show-and-tell), before/after screenshot links and its switch. for: another team name, or 'all'. counts: how many each person has. Pieces of one idea (same switch, or a 'Part of: <repo>#<n>' line) share idea (the root's id) and parts; counts and ideas count ideas, not pieces.", 'inputSchema': {'type': 'object', 'properties': {'for': {'type': 'string'}, 'refresh': {'type': 'boolean'}}}},
     {'name': 'board_decide', 'description': "Say yes or no at a feature's show-and-tell for your person, only when they told you to (pass their words as owner_request). Allowed only when your person is that item's decider (decisions_list). yes: label switch-default (the builder turns it on for everyone and closes it), show-and-tell removed. no: closed as not planned with label dropped (plus switch-cleanup when it is merged behind a switch, so the builder removes it). note: optional one-line reason. Deciding any part decides the whole idea: every item in its parts gets the same yes or no, and the answer lists parts [{id, ok, error?}].", 'inputSchema': {'type': 'object', 'properties': {**ISSUE, 'decision': {'type': 'string', 'enum': ['yes', 'no']}, 'note': {'type': 'string', 'maxLength': 300}, 'on_behalf': {'type': 'boolean', 'description': "0.53.0/0.54.0: yes or no on James's behalf (core items) after he said so; the comment names who pressed it."}, **ASKED}, 'required': ['decision', 'owner_request']}},
     {'name': 'board_reopen', 'description': 'Reopen a Bug when a human asked you to (pass their words). Goals are refused: only humans reopen goals.', 'inputSchema': {'type': 'object', 'properties': {**ISSUE, **ASKED}, 'required': ['owner_request']}},
@@ -6680,6 +7217,9 @@ CALLS = {
     'board_close': lambda a: set_state(None, a, 'closed', agent=True),
     'board_reopen': lambda a: set_state(None, a, 'open', agent=True),
     'board_drop': lambda a: drop_item(None, a, agent=True),
+    'board_withdraw': lambda a: withdraw_item(None, a, agent=True),
+    'board_shipped': lambda a: shipped_view(None, a, agent=True),
+    'board_ship_check': lambda a: ship_check(None, a, agent=True),
     'decisions_list': lambda a: decisions(None, a, agent=True),
     'board_decide': lambda a: decide(None, a, agent=True),
     'builder_status': lambda a: builder_status(),
@@ -6800,6 +7340,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, needs_you(self.person(), {'refresh': q.get('refresh') == '1'}))
             if path == '/api/stats':
                 return self.send(200, stats_view(self.person(), q))
+            if path == '/api/shipped':
+                return self.send(200, shipped_view(self.person(), {'refresh': q.get('refresh') == '1'}))
             if path == '/api/flow':
                 return self.send(200, item_flow(self.person(), {**q, 'refresh': q.get('refresh') == '1'}))
             if path == '/api/done':
@@ -6899,6 +7441,8 @@ class Handler(BaseHTTPRequestHandler):
                 '/api/show': lambda: show_and_tell(who, body),
                 '/api/decide': lambda: decide(who, body),
                 '/api/drop': lambda: drop_item(who, body),
+                '/api/withdraw': lambda: withdraw_item(who, body),
+                '/api/shipped/check': lambda: ship_check(who, body),
                 '/api/onbox': lambda: on_box(who, body),
                 '/api/builder': lambda: builder_set(who, body),
                 '/api/try': lambda: try_set(who, body),
