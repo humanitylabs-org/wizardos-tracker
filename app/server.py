@@ -35,7 +35,8 @@ DATA = Path(os.environ.get('DATA_DIR', ROOT / '.data'))
 PRIVATE = DATA / 'private'
 SOURCE_REPO = 'humanitylabs-org/wizardos-tracker'  # 0.16.1: moved from oscarhenrycollins/wizardos-tracker to the org
 APP_ID = 'wizardos-tracker'  # 0.13.7: id follows the name WizardOS Tracker (was wizard-os-tracker, before that board)
-VERSION = '0.66.1'
+VERSION = '0.66.2'
+BOX_WAIT_LIMIT = 5   # 0.66.2: % of samples testers waited for a test box before the box row can be the limit
 USER_AGENT = 'wizardos-tracker/' + VERSION + ' (+https://github.com/' + SOURCE_REPO + ')'
 GITHUB = os.environ.get('GITHUB_API', 'https://api.github.com').rstrip('/')
 DEFAULT_ORG = os.environ.get('BOARD_DEFAULT_ORG', 'humanitylabs-org')
@@ -5283,7 +5284,8 @@ def builder_bottlenecks(work, server, est):
     else:
         use, wait = sv.get('test_box_busy_pct'), sv.get('tester_wait_pct') or 0
         waited = 'testers never waited for one' if wait < 1 else f'testers waited for one {_pct(wait)} of the time'
-        st = 'limit' if sv.get('test_box_verdict') == 'add' or lim == 'test_boxes' else \
+        # 0.66.2: the estimate's test-box math alone is not a limit; it is one only when testers really waited
+        st = 'limit' if sv.get('test_box_verdict') == 'add' or (lim == 'test_boxes' and wait >= BOX_WAIT_LIMIT) else \
             'tight' if sv.get('test_box_verdict') == 'watch' or (isinstance(use, (int, float)) and use >= 50) else 'fine'
         say = f'In use {_pct(use)} of the time; {waited}.' if use is not None else f'{waited[0].upper()}{waited[1:]}.'
         # 0.60.0: a stuck test box is a fault the builder clears itself, not a sign that another box is needed
@@ -5336,7 +5338,7 @@ def builder_bottlenecks(work, server, est):
     order = ['allowance'] if quota_limit else []
     if lim in ('one_repo', 'repos'):
         order.append('one_repo')
-    if lim == 'test_boxes':
+    if lim == 'test_boxes' and at('test_boxes'):
         order.append('test_boxes')
     order += [k for k in ('server', 'test_boxes', 'workers', 'people') if at(k) and k not in order]
     boxes = f'the {nb} test boxes' if nb else 'the test boxes'
@@ -5345,7 +5347,7 @@ def builder_bottlenecks(work, server, est):
         'allowance': lambda: f"the Claude allowance. {quota['hold']}",
         'one_repo': lambda: f'{top_name}. It has {top_n} of the items; {two}.' if lim == 'one_repo'
         else f'only {repos} repos have work, and a repo holds {rw} workers at most.',
-        'test_boxes': lambda: f'{boxes}. Finished items wait for one.' if lim == 'test_boxes'
+        'test_boxes': lambda: f'{boxes}. Finished items wait for one.' if lim == 'test_boxes' and (sv.get('tester_wait_pct') or 0) >= BOX_WAIT_LIMIT
         else f"{boxes}. Testers waited for one {_pct(sv.get('tester_wait_pct') or 0)} of the time.",
         'server': lambda: (f'the server. Jobs were held for resources while work waited long {_pct(delayed)} of the time.'
                            if delayed is not None else
