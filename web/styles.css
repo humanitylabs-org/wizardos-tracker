@@ -1215,3 +1215,21 @@ html[data-color-scheme="light"] .bd-pop .bd-bn-s.tight { color: var(--wz-warning
 .bd-d-reload { flex: none; width: 28px; min-height: 28px; }
 .bd-tried { margin: 2px 0 0; font-size: .75rem; color: var(--ink-3); font-variant-numeric: tabular-nums; }
 #d-tried { margin-top: 4px; }
+
+/* 0.66.0 (tracker issues 159, 161): How it shipped; Withdraw */
+.bd-how { font-size: .75rem; }
+.bd-how-switch { color: var(--accent); }
+.bd-shipchk { display: grid; gap: 4px; margin: 4px 0 0; padding: 6px 8px; border-radius: var(--r-tile); background: color-mix(in srgb, var(--bd-warn) 12%, transparent); }
+.bd-shipchk-q { margin: 0; font-size: .78rem; color: var(--ink-2); }
+.bd-shipchk .bd-askrow { flex-wrap: wrap; }
+.bd-shipchk .bd-mini[aria-pressed="true"] { background: color-mix(in srgb, var(--accent) 16%, transparent); }
+.bd-shipped { display: grid; gap: 2px; margin: 10px 0 0; padding: 10px 12px; border: 1px solid var(--line-2); border-radius: var(--r-tile); }
+.bd-ship-h { margin: 0 0 4px; font-size: .9rem; }
+.bd-ship-l { margin: 0; font-size: .8rem; color: var(--ink-2); }
+.bd-ship-l.warn b { color: var(--bd-warn); }
+.bd-shipws { margin: 2px 0 4px; padding-left: 1.1rem; display: grid; gap: 4px; font-size: .78rem; color: var(--ink-2); }
+.bd-shipw .bd-why-s { display: block; margin: 0; }
+.bd-d-how, .bd-d-withdraw { margin: 6px 0; display: grid; gap: 4px; justify-items: start; }
+.bd-withdraw-b[aria-disabled="true"] { opacity: .5; cursor: not-allowed; }
+.bd-withdraw-why { margin: 0; }
+.bd-withdrawn { margin: 0; font-size: .8rem; color: var(--ink-2); }

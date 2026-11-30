@@ -2,7 +2,7 @@
   "openapi": "3.0.3",
   "info": {
     "title": "WizardOS Tracker",
-    "version": "0.65.1",
+    "version": "0.66.0",
     "description": "Goals and Bugs on GitHub. Writes need application/json and a trusted Origin. 0.12: the human routes are for active members of humanitylabs-org signing in with their own (non-agent) GitHub account; refusals are 403 {error, reason: \"not_member\" | \"agent\"} and sign the saved account out. MCP (/mcp) is unchanged. 0.13: two-step review (Queued → Building → AI review [label ai-review] → Human review [label ready-to-test] → Done; AI review is agents-only via MCP ai_review_pass / ai_review_fail; policy human_reviews 1|2) and Sign in with GitHub via the OAuth device flow (no client secret).",
     "contact": {
       "name": "WizardOS Tracker",
@@ -1964,6 +1964,114 @@
           },
           "502": {
             "description": "The Feedback relay can’t be reached."
+          }
+        }
+      }
+    },
+    "/api/withdraw": {
+      "post": {
+        "summary": "0.66.0 (wizardos-tracker#161) Withdraw your own item. Body {repo, number, reason? (one line, up to 300)}. Only the person who opened it (a person and their own agent are one person). Not merged: closes as not planned (label withdrawn; features also dropped), closes its open PRs by the builder or the opener, removes stage labels. Merged behind its switch: closes with dropped + switch-cleanup (the builder removes the switch and code, no second show-and-tell). Already on for everyone: 409, it falls back to the decider's normal decision. Returns {id, kind, mode, cleanup, closed_prs, kept_prs, by, why, labels, state}.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "repo",
+                  "number"
+                ],
+                "properties": {
+                  "repo": {
+                    "type": "string"
+                  },
+                  "number": {
+                    "type": "integer"
+                  },
+                  "reason": {
+                    "type": "string",
+                    "maxLength": 300
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "withdrawn"
+          },
+          "403": {
+            "description": "not the person who opened it, or not on the team"
+          },
+          "409": {
+            "description": "already on for everyone, already closed, or a goal"
+          }
+        }
+      }
+    },
+    "/api/shipped": {
+      "get": {
+        "summary": "0.66.0 (wizardos-tracker#159) How it shipped, last 7 days: on, switch, added, removed, removed_dropped, no_decision[], said_yes[] (each {switch|item, name, waited_s, waits_on, why}), flagged[] (looks misfiled, with answers), answered, misfiled, rate, items {id: how}. Cached 5 minutes per account; ?refresh=1 asks again.",
+        "parameters": [
+          {
+            "name": "refresh",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "the 7-day card"
+          }
+        }
+      }
+    },
+    "/api/shipped/check": {
+      "post": {
+        "summary": "0.66.0 (wizardos-tracker#159) Answer a 'Check how it shipped' flag: body {repo, number, answer right|other}. Anyone on the team; posts 'How it shipped: right as is|should have been the other way — <name> (@login)'; the newest answer per person counts.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "repo",
+                  "number",
+                  "answer"
+                ],
+                "properties": {
+                  "repo": {
+                    "type": "string"
+                  },
+                  "number": {
+                    "type": "integer"
+                  },
+                  "answer": {
+                    "type": "string",
+                    "enum": [
+                      "right",
+                      "other"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "saved"
+          },
+          "400": {
+            "description": "bad answer"
+          },
+          "403": {
+            "description": "not on the team"
           }
         }
       }
