@@ -594,7 +594,7 @@ function statsShown(on, animate) {
   if (!animate) { s.classList.add('still'); requestAnimationFrame(() => requestAnimationFrame(() => s.classList.remove('still'))); }
   s.classList.toggle('open', on); s.inert = !on;
   b.setAttribute('aria-expanded', String(on)); b.textContent = on ? 'Hide stats' : 'Show stats';
-  if (on && typeof loadShipped === 'function' && me) loadShipped(false);   // 0.66.0 (#159)
+  if (on && typeof loadShipped === 'function' && me) loadShipped(false);   // 0.66.0 (issue 159)
 }
 statsShown(store.get('board.stats') === true, false);
 el('stats-btn').onclick = () => { const on = el('stats-btn').getAttribute('aria-expanded') !== 'true'; store.set('board.stats', on); statsShown(on, true); };
@@ -1706,7 +1706,7 @@ function whereLine(i) {
   if (g === 'sorting' && i.pre_approved) return ['Approved · the builder files it in the right place, then starts', ''];
   if (g === 'sorting') return ['Sorting… the builder files it in the right place in a minute or two', ''];
   if (g === 'shipping') return [(i.kind === 'bug' && i.closed_at ? 'Fixed · ' : '') + (i.ship ? i.ship.text : 'Approved · checking releases…'), ''];
-  if (i.withdrawn) return [withdrawnText(i.withdrawn), ''];   // 0.66.0 (#161): who withdrew it and why
+  if (i.withdrawn) return [withdrawnText(i.withdrawn), ''];   // 0.66.0 (issue 161): who withdrew it and why
   if (g === 'done' && i.folded) return [i.ship.text, ''];   // 0.59.0: 'Folded into #N': built there, not done here
   if (g === 'done') return [i.ship ? i.ship.text : 'Done', 'done'];
   return ['', ''];
@@ -1774,7 +1774,7 @@ function itemCard(i) {
   if (dp) c.append(dp);
   const tag = checkTag(i);
   if (tag) c.append(tag);
-  const hw = howTag(i);   // 0.66.0 (#159): How it shipped
+  const hw = howTag(i);   // 0.66.0 (issue 159): How it shipped
   if (hw) c.append(...hw);
   const tr = triedLine(i, 'bd-hint bd-tried');   // 0.64.0 (#86)
   if (tr) c.append(tr);
@@ -2798,8 +2798,8 @@ function openDetail(i, toAct) {
   if (i.group === 'answer' && i.question) { el('d-steps').hidden = false; el('d-steps').textContent = 'The builder asks: ' + i.question + ' Its full comment is below.'; }
   detailSwitch(i);
   detailTried(i);
-  detailHow(i);   // 0.66.0 (#159)
-  withdrawBox(i, null, i.withdrawn);   // 0.66.0 (#161): the item's own read (api/detail) says who may withdraw it
+  detailHow(i);   // 0.66.0 (issue 159)
+  withdrawBox(i, null, i.withdrawn);   // 0.66.0 (issue 161): the item's own read (api/detail) says who may withdraw it
   detailGoal(i, null);
   detailAct(i);
   el('d-body').replaceChildren(make('p', 'bd-empty', 'Loading…'));
@@ -4231,7 +4231,7 @@ setInterval(builderTick, 30000);
 document.addEventListener('visibilitychange', builderTick);
 el('reload').onclick = () => { if (!inflight) { load(view, true); loadSide(); loadTried(true); } };
 setInterval(() => { if (!document.hidden) loadTried(false); }, 60000);
-// 0.66.0 (#159): How it shipped is read only while the stats are open (the server keeps it 5 minutes)
+// 0.66.0 (issue 159): How it shipped is read only while the stats are open (the server keeps it 5 minutes)
 const statsOpen = () => el('stats-btn').getAttribute('aria-expanded') === 'true';
 setInterval(() => { if (!document.hidden && statsOpen()) loadShipped(false); }, 60000);
 

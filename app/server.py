@@ -1975,7 +1975,7 @@ def _card(node, tab):
         pr = next((r for r in prs if r['state'] == 'open'), None) or next((r for r in prs if r['state'] == 'merged'), None) or (prs[0] if prs else None)
         out['pr'] = {'url': pr['url'], 'number': pr['number'], 'repo': pr['repo']} if pr else None
         out['delivers'], out['open_prs'] = delivered(node)          # 0.16: what to look for on this Wizard
-        if any(r['state'] == 'merged' for r in prs) and 'goal' not in labels:   # 0.66.0 (#159): How it shipped
+        if any(r['state'] == 'merged' for r in prs) and 'goal' not in labels:   # 0.66.0 (issue 159): How it shipped
             kind = 'feature' if 'feature' in labels and 'bug' not in labels else 'bug'
             out['how'] = how_shipped(kind, labels, _rows3((node.get('comments') or {}).get('nodes')), node.get('body'), out['id'])
         out['steps'] = test_steps([(((c.get('author') or {}).get('login') or ''), c.get('body') or '')
@@ -3883,7 +3883,7 @@ def _done_list(person, args):
                     mine=same_person(author, login, base), opener=person_of(author, base), ship=sh,
                     created_at=n.get('createdAt'), closed_at=n.get('closedAt'), state='closed',
                     state_reason=(n.get('stateReason') or '').lower() or None, labels=labels)
-        if WITHDRAWN_LABEL in {l.lower() for l in labels}:   # 0.66.0 (#161): who withdrew it and why
+        if WITHDRAWN_LABEL in {l.lower() for l in labels}:   # 0.66.0 (issue 161): who withdrew it and why
             card['withdrawn'] = withdrawn_of(_rows3((n.get('comments') or {}).get('nodes')), base) or {'by': '', 'why': ''}
         if sh.get('folded'):   # 0.59.0: shown as 'Folded into #N', never counted as done
             card['folded'] = True
@@ -5617,7 +5617,7 @@ def issue_detail(person, args):
     except Problem:
         prs = []
     extra = {}
-    if kind != 'goal':   # 0.66.0: How it shipped (#159) and Withdraw (#161) need the comments' markdown (one REST read)
+    if kind != 'goal':   # 0.66.0: How it shipped (issue 159) and Withdraw (issue 161) need the comments' markdown (one REST read)
         base = policy_base()
         raw_rows = gh(acct['token'], 'GET', f'/repos/{full}/issues/{number}/comments?per_page=100') if count else []
         raw_rows = raw_rows if isinstance(raw_rows, list) else []
