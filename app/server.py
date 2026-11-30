@@ -35,7 +35,7 @@ DATA = Path(os.environ.get('DATA_DIR', ROOT / '.data'))
 PRIVATE = DATA / 'private'
 SOURCE_REPO = 'humanitylabs-org/wizardos-tracker'  # 0.16.1: moved from oscarhenrycollins/wizardos-tracker to the org
 APP_ID = 'wizardos-tracker'  # 0.13.7: id follows the name WizardOS Tracker (was wizard-os-tracker, before that board)
-VERSION = '0.66.2'
+VERSION = '0.66.3'
 BOX_WAIT_LIMIT = 5   # 0.66.2: % of samples testers waited for a test box before the box row can be the limit
 USER_AGENT = 'wizardos-tracker/' + VERSION + ' (+https://github.com/' + SOURCE_REPO + ')'
 GITHUB = os.environ.get('GITHUB_API', 'https://api.github.com').rstrip('/')
@@ -1592,18 +1592,31 @@ def approve_pr(person, args, agent=False):
     p = hits[0]
     if p['mine']:
         raise Problem(403, 'You opened this pull request; GitHub needs someone else to approve it.', 'own_pr')
-    review = gh(acct['token'], 'POST', f"/repos/{p['repo']}/pulls/{pr}/reviews", {'event': 'APPROVE', 'body': APPROVE_BODY})
-    if (review.get('state') or '').upper() != 'APPROVED':
-        raise Problem(502, 'GitHub did not record the approval. Try again.')
-    _forget(acct['token'])
     ref = f'#{pr}' if p['repo'].lower() == full.lower() else f"{p['repo']}#{pr}"
     out = {'repo': full, 'number': number, 'pr': {k: p[k] for k in ('repo', 'number', 'url', 'title')}, 'approved': True,
-           'review_url': review.get('html_url'), 'comment_url': None, 'warning': None}
+           'review_url': None, 'comment_url': None, 'warning': None, 'via': 'review'}
     try:
-        c = add_comment(person, {'repo': full, 'number': number,
-                                 'body': f'Approved PR {ref} in the WizardOS Tracker. Builder: go ahead and merge it.'}, agent)
+        review = gh(acct['token'], 'POST', f"/repos/{p['repo']}/pulls/{pr}/reviews", {'event': 'APPROVE', 'body': APPROVE_BODY})
+    except Problem as e:
+        # 0.66.3 (James, 30 Nov): the Tracker's GitHub App may only read pull requests, so a review is refused with
+        # 'Resource not accessible by integration'. His approval then lands as his comment on the item: the builder
+        # and the Owner corrections guard (wizard-ux#2169) both read that, so nobody is sent to GitHub.
+        if e.code != 403:
+            raise
+        review = None
+        out['via'] = 'comment'
+    if review is not None:
+        if (review.get('state') or '').upper() != 'APPROVED':
+            raise Problem(502, 'GitHub did not record the approval. Try again.')
+        out['review_url'] = review.get('html_url')
+    _forget(acct['token'])
+    body = f'Approved PR {ref} in the WizardOS Tracker. Builder: go ahead and merge it.'
+    try:
+        c = add_comment(person, {'repo': full, 'number': number, 'body': body}, agent)
         out['comment_url'] = c.get('comment_url')
     except Problem as e:
+        if review is None:
+            raise Problem(e.code, 'Not saved: ' + e.message) from None
         out['warning'] = f'The PR is approved, but the comment for the builder did not save ({e.message}). Reply on the item so it carries on.'
     return out
 
