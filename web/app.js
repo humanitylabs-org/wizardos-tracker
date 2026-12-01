@@ -2738,9 +2738,13 @@ function prose(html, empty) {
 }
 
 let openId = null, openItem = null;
+// 0.66.4 (James, 1 Dec, wizardos-tracker#171): an item is a goal by its own labels, never by the tab that is open. A
+// feature opened while Goals was the open tab (a chat link, Settings › Try changes, a part of an idea) showed the goal
+// sections (status, done-list, owners, linked items) and no Approve / Decline or Try it.
+const isGoal = (i, d) => !!((i && (i.kind === 'goal' || i.category === 'goal' || i.type === 'goal' || i.group === 'goals')) || (d && d.kind === 'goal'));
 function roles(i) {
   const r = el('d-roles'), who = i.opener || i.author;
-  const goal = i.kind === 'goal' || i.category === 'goal' || view === 'goals';
+  const goal = isGoal(i);
   r.hidden = !who;
   if (!who) return;
   if (goal) { r.textContent = 'Human-led goal, never built by the builder · its owners or James post status · only James closes it'; return; }
@@ -3059,7 +3063,7 @@ function detailSwitch(i) {
 // 0.18 goals: status history (newest first), done-list, owners, and linked bugs and features by stage.
 function detailGoal(i, d) {
   const g = el('d-goal');
-  const goal = i.kind === 'goal' || i.category === 'goal' || view === 'goals' || (d && d.kind === 'goal');
+  const goal = isGoal(i, d);
   if (!goal) { g.hidden = true; return g.replaceChildren(); }
   g.hidden = false;
   const out = [statusBits(i.status, true)];
@@ -3110,7 +3114,7 @@ function detailGoal(i, d) {
 // 0.18: the detail shows the same one action area as the card.
 function detailAct(i) {
   const a = el('d-act');
-  const area = i && i.kind !== 'goal' && view !== 'goals' ? actionArea(i, true) : null;
+  const area = i && !isGoal(i) ? actionArea(i, true) : null;
   const pitch = i && i.group === 'show' ? showTell(i) : [];   // 0.52.0: the same pitch and pictures as its card
   if (!area && !pitch.length) {
     // 0.52.0: opened from a link before its tab's list is in: say so instead of an empty top
@@ -4014,7 +4018,7 @@ function tryList() {
 el('settings-btn').onclick = () => { unpop(); umFocus = null; tryList(); WzSheet.open(el('settings')); showWizards(false); if (!box || !box.ok) loadSwitches(); };
 
 // ---------- 0.19: 'Tracker updated · Reload' when the server runs another version than this page (healthz every 2 min) ----------
-const PAGE_VERSION = '0.66.3';
+const PAGE_VERSION = '0.66.4';
 function newerBar(v) {
   let b = el('newer');
   if (!b) {
@@ -4167,7 +4171,7 @@ setInterval(() => { const b = el('selfupd'); if (!document.hidden && b && !b.hid
 if (!window.WizardApp || WizardApp.version !== 1) {
   say('Wizard system functions are unavailable. Open this preview through Wizard.', 'error');
 } else {
-  WizardApp.ready({ name: 'wizardos-tracker', version: '0.66.3' });
+  WizardApp.ready({ name: 'wizardos-tracker', version: '0.66.4' });
   if (/^#(updates|wizards)$/.test(location.hash)) setTimeout(() => openUM(), 300);
 }
 markView();
@@ -4212,7 +4216,7 @@ async function openLinked(fresh) {
     openDetail(first || got);
     if (want && want !== view && !(view === 'all' && ALL_OF.includes(want))) { view = want; markView(); await load(view); }   // 0.64.0: All already lists it
     else if (!first) await listIn(want || view);   // 0.52.0: the tab was already this one, so nothing waited for its list
-    const hit = find(view);
+    const hit = find(view) || cardsOf(id).find(x => x !== got && x.group);   // 0.66.4: or its card in any tab's list
     if (hit && !first && openId === id && el('detail').open) openDetail(hit);
   } catch (err) { say(`Couldn’t open ${id}: ${err.message}`, 'error'); }
 }
