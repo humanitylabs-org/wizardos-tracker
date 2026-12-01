@@ -2109,8 +2109,7 @@ function actionArea(i, inDetail) {
       if (!t0.run) row.append(...blockerBits(i, t0, t0.why));
     }
     // 0.49.0: the card's first line already says who it waits on; 'X decides' only when that line is missing
-    // 0.51.0 (Miguel, 22 Nov): an idea filed by the person who approves it is approved by itself after 7 quiet days; the card says when
-    const auto = i.auto_at && !isNaN(new Date(i.auto_at)) ? make('span', 'bd-why-s bd-auto', `Turns on for everyone by itself on ${new Date(i.auto_at).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })} unless declined`) : null;
+    // 0.66.5 (Miguel, 1 Dec, wizardos-tracker#170): ideas never approve themselves, so no 'turns on by itself' line
     if (!i.can_decide && i.can_behalf) {   // 0.53.0: 'James approves', pressed for him; the comment says who pressed it
       const d_ = i.decider || 'James';
       const n_ = Array.isArray(i.parts) && i.parts.length > 1 ? i.parts.length : 1;
@@ -2118,14 +2117,14 @@ function actionArea(i, inDetail) {
       yb.classList.add('bd-mini-go');
       // 0.54.0: and James declines, with his reason
       const nb = smallBtn(`${d_} declines`, () => noteAsk(row, `Why did ${d_} say no? (optional)`, `${d_} declines`, note => decideAct(i, 'no', note, true)));
-      row.append(yb, nb); if (auto) row.append(auto); return row;
+      row.append(yb, nb); return row;
     }
-    if (!i.can_decide) { const said = !!waitHead(i); if (!said) row.append(make('span', 'bd-why-s bd-decides', `${i.decider || 'James'} decides`)); if (auto) row.append(auto); return said && !tg0 && !t0.run && !auto ? null : row; }
+    if (!i.can_decide) { const said = !!waitHead(i); if (!said) row.append(make('span', 'bd-why-s bd-decides', `${i.decider || 'James'} decides`)); return said && !tg0 && !t0.run ? null : row; }
     const n = Array.isArray(i.parts) && i.parts.length > 1 ? i.parts.length : 1;   // 0.48.0: a yes or no covers every part of the idea
     const yes = smallBtn('Approve', b => askPop(b, (n > 1 ? `Approve all ${n} parts?` : 'Approve?') + ' The builder turns it on for everyone and closes it.', 'Approve', () => decideAct(i, 'yes', '')));
     yes.classList.add('bd-mini-go');
     const no = smallBtn('Decline', () => noteAsk(row, 'Why not? (optional)', n > 1 ? `Decline all ${n} parts` : 'Decline', note => decideAct(i, 'no', note)));
-    row.append(yes, no); if (auto) row.append(auto); return row;
+    row.append(yes, no); return row;
   }
   return null;
 }
@@ -4018,7 +4017,7 @@ function tryList() {
 el('settings-btn').onclick = () => { unpop(); umFocus = null; tryList(); WzSheet.open(el('settings')); showWizards(false); if (!box || !box.ok) loadSwitches(); };
 
 // ---------- 0.19: 'Tracker updated · Reload' when the server runs another version than this page (healthz every 2 min) ----------
-const PAGE_VERSION = '0.66.4';
+const PAGE_VERSION = '0.66.5';
 function newerBar(v) {
   let b = el('newer');
   if (!b) {
@@ -4171,7 +4170,7 @@ setInterval(() => { const b = el('selfupd'); if (!document.hidden && b && !b.hid
 if (!window.WizardApp || WizardApp.version !== 1) {
   say('Wizard system functions are unavailable. Open this preview through Wizard.', 'error');
 } else {
-  WizardApp.ready({ name: 'wizardos-tracker', version: '0.66.4' });
+  WizardApp.ready({ name: 'wizardos-tracker', version: '0.66.5' });
   if (/^#(updates|wizards)$/.test(location.hash)) setTimeout(() => openUM(), 300);
 }
 markView();

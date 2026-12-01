@@ -35,7 +35,7 @@ DATA = Path(os.environ.get('DATA_DIR', ROOT / '.data'))
 PRIVATE = DATA / 'private'
 SOURCE_REPO = 'humanitylabs-org/wizardos-tracker'  # 0.16.1: moved from oscarhenrycollins/wizardos-tracker to the org
 APP_ID = 'wizardos-tracker'  # 0.13.7: id follows the name WizardOS Tracker (was wizard-os-tracker, before that board)
-VERSION = '0.66.4'
+VERSION = '0.66.5'
 BOX_WAIT_LIMIT = 5   # 0.66.2: % of samples testers waited for a test box before the box row can be the limit
 USER_AGENT = 'wizardos-tracker/' + VERSION + ' (+https://github.com/' + SOURCE_REPO + ')'
 GITHUB = os.environ.get('GITHUB_API', 'https://api.github.com').rstrip('/')
@@ -3226,7 +3226,7 @@ def board_split(person, args):
             extra = {'decider': dec, 'can_decide': mine_dec, 'can_behalf': behalf, 'can_james': False, 'james_rule': '', 'turn': mine_dec}
             pieces = [listed[x.lower()] for x in idea['parts']] if idea else []
             extra['idea'] = idea['idea'] if idea else iid
-            extra['auto_at'] = idea.get('auto_at') if idea else None   # 0.51.0: approved by itself then, unless declined
+            extra['auto_at'] = None   # 0.66.5 (Miguel, 1 Dec, wizardos-tracker#170): nothing approves itself any more
             extra['parts'] = ([{k: x.get(k) for k in ('id', 'repo', 'number', 'title', 'url')} for x in pieces]
                               or [{'id': iid, 'repo': repo, 'number': n['number'], 'title': n.get('title'), 'url': n.get('url')}])
             if len(pieces) > 1:
@@ -4710,9 +4710,9 @@ def policy(person=None):
                                                        'decider': 'the person who filed it (agent -> its person; builder bot -> '
                                                                   f"the linked item's filer, else {base['show_deciders']['default']})",
                                                        'yes': DEFAULT_LABEL, 'no': 'dropped + switch-remove', 'closed_by': 'builder'},
-                                               'auto_approve': {'who': 'an idea whose every piece was filed by the person who approves it',
-                                                                'seconds': SHOW_AUTO_SECONDS, 'since': SHOW_AUTO_SINCE, 'by': 'builder',
-                                                                'queue': 'GET /api/decisions?for=all (auto_due)', 'stops': 'Decline'},
+                                               # 0.66.5 (Miguel, 1 Dec 2026, wizardos-tracker#170): no auto_approve rule.
+                                               # Only the decider's yes turns a switch on for everyone; with no rule here
+                                               # the builder's sweep approves nothing.
                                                'core': {'switch': f"off until {base['show_deciders']['core']} says yes", 'then': SHOW_LABEL,
                                                         'person': base['show_deciders']['core'], 'decider': base['show_deciders']['core'],
                                                         'yes': DEFAULT_LABEL, 'no': 'dropped + switch-remove', 'closed_by': 'builder'},
@@ -6542,14 +6542,10 @@ def show_pitch(builder_bodies, issue_body=None):
 
 
 DECIDE_Q = 'label:"show-and-tell" -label:goal'
-# 0.51.0 (Miguel, 21-22 Nov 2026: "items people filed themselves turn on by themselves after 7 days if nobody says no",
-# the way a shipped bug closes after 7 quiet days). An idea whose every piece was filed by the person who approves it
-# is approved automatically SHOW_AUTO_SECONDS after its newest piece reached final approval; the clock starts no
-# earlier than the rule (SHOW_AUTO_SINCE), so nothing turns on in the rule's first week. A Decline, or anything that
-# takes it out of the stage, stops it. The Tracker only says when (`auto_at`, `auto_due` in GET /api/decisions and on
-# the card); the builder's sweep does it, as the builder, with the labels of an Approve.
-SHOW_AUTO_SECONDS = 7 * 86400
-SHOW_AUTO_SINCE = '2026-11-22T00:00:00Z'
+# 0.51.0 approved an idea filed by its own decider after 7 quiet days. 0.66.5 (Miguel, 1 Dec 2026,
+# wizardos-tracker#170; James: experimental switches must never reach everyone without a yes) drops that rule: silence
+# is never a yes. Ideas never approve themselves; only the decider's yes turns a switch on for everyone. `auto_at` is
+# always null and `auto_due` always false in GET /api/decisions, and the policy publishes no auto_approve rule.
 DECIDE_PAGE = ('query($q: String!, $after: String) { ' + _PAGE % (40, HEAVY_FIELDS + ' stages: timelineItems(itemTypes: [LABELED_EVENT], last: 100)'
                ' { nodes { ... on LabeledEvent { createdAt label { name } } } }') + ' }')
 
@@ -6562,11 +6558,8 @@ def show_since(node):
 
 
 def show_auto_at(members, decider):
-    """ISO time an idea is approved by itself, or None: every piece filed by its decider and each one's `since` known."""
-    if not members or not all((m.get('opener') or '').lower() == (decider or '').lower() and _ts(m.get('since')) for m in members):
-        return None
-    at = max(max(_ts(m['since']) for m in members), _ts(SHOW_AUTO_SINCE)) + SHOW_AUTO_SECONDS
-    return datetime.fromtimestamp(at, timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+    """0.66.5 (wizardos-tracker#170): always None. Ideas never approve themselves; only the decider's yes does."""
+    return None
 
 
 # ---------- 0.48.0 (Miguel, 21 Nov 2026): one idea, one yes or no ----------
@@ -6709,8 +6702,8 @@ def decisions(person, args=None, agent=False):
     person's queue (read-only), ?for=all everyone's; `counts` is {person: n} for the whole team.
     0.48.0: each item also has `idea` (its idea's root id) and `parts` (ids of every piece, root first) and its decider
     is the idea's; `counts` counts ideas, not pieces; `ideas` is how many ideas the listed items make.
-    0.51.0: `since` (when it reached final approval), `auto_at` (ISO: a self-filed idea is approved by itself then,
-    else null) and `auto_due` (that time has come: the builder's sweep approves it)."""
+    0.51.0: `since` (when it reached final approval). 0.66.5 (wizardos-tracker#170): `auto_at` is always null and
+    `auto_due` always false: ideas never approve themselves, only the decider's yes turns a switch on for everyone."""
     args = args or {}
     _, acct = account_for(person, agent)
     base = policy_base()
@@ -6724,8 +6717,7 @@ def decisions(person, args=None, agent=False):
     for i in items:
         g = ideas[i['id'].lower()]
         rows.append({**{k: v for k, v in i.items() if not k.startswith('_')}, 'decider': g['decider'], 'idea': g['idea'],
-                     'parts': list(g['parts']), 'auto_at': g.get('auto_at'),
-                     'auto_due': bool(g.get('auto_at')) and now >= _ts(g['auto_at'])})
+                     'parts': list(g['parts']), 'auto_at': None, 'auto_due': False})
     want = str(args.get('for') or me or '').strip()
     counts = {}
     for g in {g['idea']: g for g in ideas.values()}.values():
