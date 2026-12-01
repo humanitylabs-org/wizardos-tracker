@@ -287,7 +287,7 @@ class Board(unittest.TestCase):
         one = next(i for i in d['items'] if i['number'] == 1)
         self.assertEqual(sorted(one), sorted(['id', 'repo', 'number', 'title', 'url', 'category', 'decider', 'opener', 'created_at', 'switch',
                                               'pitch', 'before', 'after', 'can_decide', 'idea', 'parts',
-                                              'since', 'auto_at', 'auto_due']))   # 0.48.0: + idea, parts; 0.51.0: + the 7-day clock
+                                              'since', 'auto_at', 'auto_due']))   # 0.48.0: + idea, parts; 0.51.0: + since (auto_* always null/false since 0.66.5)
         self.assertEqual(one['after'], [BLOB, 'https://github.com/user-attachments/assets/1b2c3d4e'])
 
 

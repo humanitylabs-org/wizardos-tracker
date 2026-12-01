@@ -1,7 +1,6 @@
 """Tracker 0.51.0 (Miguel, 21-22 Nov 2026).
-1. "Items people filed themselves turn on by themselves after 7 days if nobody says no": an idea at final approval whose
-   every piece was filed by its decider gets `auto_at`; the builder's sweep approves it once `auto_due`. The clock starts
-   no earlier than the rule. The card says the date.
+1. (Dropped in 0.66.5, wizardos-tracker#170: ideas never approve themselves.) `since`: when an item reached final
+   approval.
 2. "When I refresh, this one item always seems open": the shell keeps the last link it opened in the Tracker's window
    and loads it on every refresh. A link opens its card once.
 Run: python3 -m unittest discover -s tests"""
@@ -49,10 +48,6 @@ class AutoApprove(unittest.TestCase):
         self.assertGreaterEqual(tuple(int(x) for x in S.VERSION.split('.')), (0, 51, 0))
         self.assertIn('**0.51.0**', (ROOT / 'wizard.md').read_text())
 
-    def test_the_rule_is_seven_days_and_starts_with_the_rule(self):
-        self.assertEqual(S.SHOW_AUTO_SECONDS, 7 * 86400)
-        self.assertEqual(S.SHOW_AUTO_SINCE, '2026-11-22T00:00:00Z')
-
     def test_when_it_reached_final_approval(self):
         n = {'stages': {'nodes': [{'createdAt': '2026-11-01T00:00:00Z', 'label': {'name': 'show-and-tell'}},
                                   {'createdAt': '2026-11-05T00:00:00Z', 'label': {'name': 'building'}},
@@ -63,77 +58,18 @@ class AutoApprove(unittest.TestCase):
         self.assertIn('stages: timelineItems(itemTypes: [LABELED_EVENT]', S.DECIDE_PAGE)
         self.assertEqual(S.DECIDE_PAGE.count(' timelineItems('), 2)    # the second one needs its alias
 
-    def test_only_an_idea_filed_by_its_decider(self):
-        mine = [{'opener': 'Miguel', 'since': '2026-11-23T10:00:00Z'}]
-        self.assertEqual(S.show_auto_at(mine, 'miguel'), '2026-11-30T10:00:00Z')
-        self.assertIsNone(S.show_auto_at([{'opener': 'Miguel', 'since': '2026-11-23T10:00:00Z'}], 'James'))   # someone else approves it
-        self.assertIsNone(S.show_auto_at(mine + [{'opener': 'Jan', 'since': '2026-11-23T10:00:00Z'}], 'Miguel'))   # one piece is not his
-        self.assertIsNone(S.show_auto_at([{'opener': 'Miguel', 'since': None}], 'Miguel'))                     # unknown: never guessed
-        self.assertIsNone(S.show_auto_at([], 'Miguel'))
-
-    def test_the_clock_never_starts_before_the_rule(self):
-        self.assertEqual(S.show_auto_at([{'opener': 'James', 'since': '2026-10-12T00:00:00Z'}], 'James'), '2026-11-29T00:00:00Z')
-
-    def test_the_newest_piece_sets_the_clock(self):
-        parts = [{'opener': 'James', 'since': '2026-11-23T10:00:00Z'}, {'opener': 'James', 'since': '2026-11-26T09:00:00Z'}]
-        self.assertEqual(S.show_auto_at(parts, 'James'), '2026-12-03T09:00:00Z')
-
-    def test_an_idea_carries_it(self):
+    def test_the_rule_is_gone(self):
+        # 0.66.5 (Miguel, 1 Dec 2026, wizardos-tracker#170): ideas never approve themselves (see test_0665)
+        self.assertFalse(hasattr(S, 'SHOW_AUTO_SECONDS'))
+        self.assertIsNone(S.show_auto_at([{'opener': 'Miguel', 'since': '2026-10-01T00:00:00Z'}], 'Miguel'))
         a, b = item(1, switch='music/queue'), item(2, repo='wizard-podcasts', switch='music/queue', since='2026-11-25T10:00:00Z')
-        c = item(3, opener='Jan', decider='Miguel')
-        g = S.idea_groups([a, b, c], BASE)
-        self.assertEqual(g[a['id'].lower()]['auto_at'], '2026-12-02T10:00:00Z')
+        g = S.idea_groups([a, b], BASE)
         self.assertIs(g[a['id'].lower()], g[b['id'].lower()])
-        self.assertIsNone(g[c['id'].lower()]['auto_at'])
+        self.assertIsNone(g[a['id'].lower()]['auto_at'])
 
-    def test_the_policy_tells_the_builder(self):
-        src = (ROOT / 'app' / 'server.py').read_text()
-        self.assertIn("'auto_approve': {'who': 'an idea whose every piece was filed by the person who approves it',", src)
-        self.assertIn("'seconds': SHOW_AUTO_SECONDS, 'since': SHOW_AUTO_SINCE, 'by': 'builder',", src)
-        self.assertIn("'auto_due': bool(g.get('auto_at')) and now >= _ts(g['auto_at'])", src)
-        self.assertIn("extra['auto_at'] = idea.get('auto_at') if idea else None", src)
-
-    def test_the_tracker_never_approves_by_itself(self):
-        src = (ROOT / 'app' / 'server.py').read_text()
-        # it only says when; nothing in the server calls an approval off the clock (the builder's sweep does it, as the builder)
-        for name in ('show_since', 'show_auto_at'):
-            body = src[src.index(f'def {name}('):]
-            body = body[:body.index('\n\n\n')]
-            self.assertNotRegex(body, r'gh\(|_decide|_add_label|_close\(')
-        self.assertNotRegex(src, r"auto_due[^\n]*_decide_piece|_decide_piece[^\n]*auto_due")
-
-    @unittest.skipUnless(shutil.which('node'), 'node missing')
-    def test_the_card_says_the_date(self):
-        stub = """
-class N { constructor(t, c, x){this.tag=t; this.cls=c||''; this.textContent=x||''; this.children=[]; this.classList={add(){}};} append(...c){this.children.push(...c.filter(Boolean));} }
-const make = (t, c, x) => new N(t, c, x);
-const tryState = () => ({}), tryToggle = () => null, updPanel = () => null, blockerBits = () => [], openKey = b => b, openApp = () => {};
-const smallBtn = t => new N('button', 'btn', t), askPop = () => {}, noteAsk = () => {}, decideAct = () => {};
-const waitHead = () => ({});   // the card's first line already says who it waits on
-const isHuman = () => false, canTest = () => false, humanTurn = () => false;
-"""
-        body = fn('actionArea')
-        src = stub + body + """
-const texts = r => r ? r.children.map(c => c.textContent) : null;
-const at = '2026-11-29T00:00:00Z';
-const day = new Date(at).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
-const mine = actionArea({ group: 'show', kind: 'feature', can_decide: true, decider: 'Miguel', auto_at: at });
-const his = actionArea({ group: 'show', kind: 'feature', can_decide: false, decider: 'James', auto_at: at });
-const plain = actionArea({ group: 'show', kind: 'feature', can_decide: false, decider: 'James', auto_at: null });
-console.log(JSON.stringify([texts(mine), texts(his), plain, day]));"""
-        try:
-            mine, his, plain, day = node(src)
-        except AssertionError as e:   # actionArea leans on more of the page than this stub has: the source says it instead
-            self.skipTest(str(e)[:200])
-        line = f'Turns on for everyone by itself on {day} unless declined'
-        self.assertEqual(mine, ['Approve', 'Decline', line])
-        self.assertEqual(his, [line])
-        self.assertIsNone(plain)
-
-    def test_the_card_line_in_source(self):
-        self.assertIn("`Turns on for everyone by itself on ${new Date(i.auto_at).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })} unless declined`", JS)
-        self.assertIn("if (auto) row.append(auto); return said && !tg0 && !t0.run && !auto ? null : row; }", JS)
-        self.assertIn("row.append(yes, no); if (auto) row.append(auto); return row;", JS)
+    def test_the_card_never_says_by_itself(self):
+        self.assertNotIn('Turns on for everyone by itself', JS)
+        self.assertNotIn('i.auto_at', JS)
 
 
 @unittest.skipUnless(shutil.which('node'), 'node missing')
