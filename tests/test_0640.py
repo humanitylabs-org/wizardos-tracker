@@ -19,11 +19,11 @@ def fresh():
 class Version(unittest.TestCase):
     def test_everywhere(self):
         s = fresh()
-        self.assertEqual(s.VERSION, '0.66.3')
-        self.assertIn("const PAGE_VERSION = '0.66.3';", JS)
-        self.assertIn("version: '0.66.3' });", JS)
-        self.assertEqual(json.loads((ROOT / 'runtipi/config.json').read_text())['version'], '0.66.3')
-        self.assertEqual(json.loads((ROOT / 'openapi.json').read_text())['info']['version'], '0.66.3')
+        self.assertEqual(s.VERSION, '0.66.4')
+        self.assertIn("const PAGE_VERSION = '0.66.4';", JS)
+        self.assertIn("version: '0.66.4' });", JS)
+        self.assertEqual(json.loads((ROOT / 'runtipi/config.json').read_text())['version'], '0.66.4')
+        self.assertEqual(json.loads((ROOT / 'openapi.json').read_text())['info']['version'], '0.66.4')
         self.assertIn('/api/switch-counts', json.loads((ROOT / 'openapi.json').read_text())['paths'])
 
 
