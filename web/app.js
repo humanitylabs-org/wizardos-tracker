@@ -1763,11 +1763,6 @@ function itemCard(i) {
   if (i.asks > 1) c.append(make('p', 'bd-hint', `${i.asks} asks, built together`));   // 0.59.0: related asks folded into this item
   const fb = window.FeedbackStage && FeedbackStage.chip(i);   // 0.26.5: label from-feedback
   if (fb) c.insertBefore(fb, top);
-  if (i.ux_tweak || (Array.isArray(i.labels) && i.labels.some(l => String(l).toLowerCase() === 'ux-tweak'))) {   // 0.37.0
-    const ux = make('span', 'bd-fbchip src small', 'UX tweak · auto-approved');
-    ux.title = 'Robert\u2019s fast lane: approved as filed, no final approval';
-    c.insertBefore(ux, top);
-  }
   const [text, cls] = whereLine(i);
   if (text) c.append(make('p', 'bd-where' + (cls ? ' ' + cls : ''), text));
   const dp = dupeRow(i);   // 0.41.0
@@ -2492,8 +2487,7 @@ function tested(i, works, note, b, screenshots) {
   if (el('detail').open && openId === i.id) WzSheet.close(el('detail'));
   if (el('appmodal').open) closeApp();   // 0.23.1: the check was made from the pop-up's bar
   if (cache[view]) render(cache[view]);
-  const tweak = i.ux_tweak || (Array.isArray(i.labels) && i.labels.some(l => String(l).toLowerCase() === 'ux-tweak'));
-  toast(works ? (i.category === 'core' && !i.shipped && !tweak ? 'Thanks — on to James’ show-and-tell.' : i.kind === 'bug' ? 'Thanks — tagged Checked by you.' : 'Thanks — it’s shipping.') : 'Sent back to the builder.');
+  toast(works ? (i.category === 'core' && !i.shipped ? 'Thanks — on to James’ show-and-tell.' : i.kind === 'bug' ? 'Thanks — tagged Checked by you.' : 'Thanks — it’s shipping.') : 'Sent back to the builder.');
   keptNotes.delete(i.id);
   api(works ? 'api/test/works' : 'api/test/fails', { repo: i.repo, number: i.number, note, screenshots })
     .then(r => {
@@ -4017,7 +4011,7 @@ function tryList() {
 el('settings-btn').onclick = () => { unpop(); umFocus = null; tryList(); WzSheet.open(el('settings')); showWizards(false); if (!box || !box.ok) loadSwitches(); };
 
 // ---------- 0.19: 'Tracker updated · Reload' when the server runs another version than this page (healthz every 2 min) ----------
-const PAGE_VERSION = '0.66.5';
+const PAGE_VERSION = '0.67.0';
 function newerBar(v) {
   let b = el('newer');
   if (!b) {
@@ -4170,7 +4164,7 @@ setInterval(() => { const b = el('selfupd'); if (!document.hidden && b && !b.hid
 if (!window.WizardApp || WizardApp.version !== 1) {
   say('Wizard system functions are unavailable. Open this preview through Wizard.', 'error');
 } else {
-  WizardApp.ready({ name: 'wizardos-tracker', version: '0.66.5' });
+  WizardApp.ready({ name: 'wizardos-tracker', version: '0.67.0' });
   if (/^#(updates|wizards)$/.test(location.hash)) setTimeout(() => openUM(), 300);
 }
 markView();

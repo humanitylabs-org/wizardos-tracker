@@ -24,13 +24,13 @@ def rows(*bodies, who='wizardosbuilder'):
 
 class Version(unittest.TestCase):
     def test_versions_agree(self):
-        self.assertEqual(S.VERSION, '0.66.5')
-        self.assertIn("const PAGE_VERSION = '0.66.5';", JS)
-        self.assertIn("version: '0.66.5' });", JS)
-        self.assertEqual(json.loads((ROOT / 'runtipi/config.json').read_text())['version'], '0.66.5')
-        self.assertEqual(json.loads((ROOT / 'openapi.json').read_text())['info']['version'], '0.66.5')
+        self.assertEqual(S.VERSION, '0.67.0')
+        self.assertIn("const PAGE_VERSION = '0.67.0';", JS)
+        self.assertIn("version: '0.67.0' });", JS)
+        self.assertEqual(json.loads((ROOT / 'runtipi/config.json').read_text())['version'], '0.67.0')
+        self.assertEqual(json.loads((ROOT / 'openapi.json').read_text())['info']['version'], '0.67.0')
         self.assertIn('**0.66.0**', (ROOT / 'wizard.md').read_text())
-        self.assertIn('version: 0.66.5', (ROOT / 'skill/SKILL.md').read_text())
+        self.assertIn('version: 0.67.0', (ROOT / 'skill/SKILL.md').read_text())
 
     def test_routes_and_tools(self):
         api = json.loads((ROOT / 'openapi.json').read_text())['paths']
