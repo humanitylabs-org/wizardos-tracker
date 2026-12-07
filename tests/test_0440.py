@@ -137,10 +137,20 @@ class YesNo(unittest.TestCase):
         reset()   # wizard-ux is core again
         people()
         self._item(64, 'mistermizel')
+        GH.issues[64]['comments'] = [(BOT, HANDBACK.replace('wizard-music:curated-radio', 'wizard/curated-radio'))]   # a shell switch
         with self.assertRaises(S.Problem):
             S.decide('m', {'repo': 'wizard-ux', 'number': 64, 'decision': 'yes'})
         S.decide('j', {'repo': 'wizard-ux', 'number': 64, 'decision': 'yes'})
         self.assertIn('switch-default', GH.issues[64]['labels'])
+
+    def test_core_with_app_switch_is_the_filer(self):
+        reset()   # wizard-ux is core again; 0.68.0: an app's switch makes it the filer's
+        people()
+        self._item(66, 'mistermizel')
+        with self.assertRaises(S.Problem):
+            S.decide('j', {'repo': 'wizard-ux', 'number': 66, 'decision': 'yes'})
+        S.decide('m', {'repo': 'wizard-ux', 'number': 66, 'decision': 'yes'})
+        self.assertIn('switch-default', GH.issues[66]['labels'])
 
     def test_agent_needs_owner_words_and_their_person(self):
         self._item(65, 'mistermizel')
