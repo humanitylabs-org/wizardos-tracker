@@ -35,7 +35,7 @@ DATA = Path(os.environ.get('DATA_DIR', ROOT / '.data'))
 PRIVATE = DATA / 'private'
 SOURCE_REPO = 'humanitylabs-org/wizardos-tracker'  # 0.16.1: moved from oscarhenrycollins/wizardos-tracker to the org
 APP_ID = 'wizardos-tracker'  # 0.13.7: id follows the name WizardOS Tracker (was wizard-os-tracker, before that board)
-VERSION = '0.67.0'
+VERSION = '0.68.0'
 BOX_WAIT_LIMIT = 5   # 0.66.2: % of samples testers waited for a test box before the box row can be the limit
 USER_AGENT = 'wizardos-tracker/' + VERSION + ' (+https://github.com/' + SOURCE_REPO + ')'
 GITHUB = os.environ.get('GITHUB_API', 'https://api.github.com').rstrip('/')
@@ -3176,7 +3176,12 @@ def board_split(person, args):
             # 0.44.0 (Miguel, 21 Nov): every feature has one decider (James for core repos, the filer for apps); it is their
             # turn. 0.45.0 (Miguel, 21 Nov): ONLY the decider may Approve / Decline; nobody presses 'James approved' for him.
             idea = ideas.get(iid.lower())
-            dec = idea['decider'] if idea else show_decider(repo, author, n.get('body'), base, _author_lookup(acct))
+            if idea:
+                dec = idea['decider']
+            else:
+                c_said = [((c.get('author') or {}).get('login') or '', c.get('body') or '') for c in (n.get('comments') or {}).get('nodes') or []]
+                c_sw, c_how = switch_info([b for w, b in c_said if is_builder_login(w, base)], n.get('body'))
+                dec = show_decider(repo, author, n.get('body'), base, _author_lookup(acct), c_sw or c_how)
             mine_dec = bool(login) and dec.lower() == person_of(login, base).lower() and on_team(login, base)
             # 0.53.0 (Miguel, 22 Nov; back from 0.38.3): anyone on the team may press 'James approves' for him once he
             # OKed it; the comment names who pressed it. It stays James's turn, not the presser's.
@@ -4628,8 +4633,8 @@ def policy(person=None):
              "show-and-tell. Exactly one person says yes (switch-default: on for everyone, closed) or no (dropped, switch removed). "
              "Exactly two human steps: Pending approval (Feedback app reports from outside the team; a team member "
              "approves or declines) and Show-and-tell. Every other step is automatic",
-             f"Show-and-tell decider: core repos -> {base['show_deciders']['core']} (also for his own features); app repos -> the "
-             f"person who filed it (an agent's filing belongs to its person, team[].agents); filed by the builder -> whoever filed "
+             f"Show-and-tell decider: core repos -> {base['show_deciders']['core']} (also for his own features), unless its switch is an app's "
+             f"(`Switch: <app>:<id>`, not `wizard/...` or `tg-style:...`: then its filer decides, as for app repos); app repos -> the person who filed it (an agent's filing belongs to its person, team[].agents); filed by the builder -> whoever filed "
              f"the item it links, else {base['show_deciders']['default']}. Approve / Decline on its card (the decider's Waiting on me), "
              "POST /api/decide or MCP board_decide (the decider or their agent only)",
              "Duplicates: a new feature that looks like an open feature or bug gets one 'Possible duplicate of' comment and label possible-duplicate; "
@@ -6097,12 +6102,12 @@ def show_and_tell(person, args):
     if SHOW_LABEL not in names:
         raise Problem(409, 'This is not waiting for show-and-tell. Refresh to see the latest.')
     # 0.45.0 (Miguel, 21 Nov): things waiting on James wait on James: only the decider (show_decider) may approve
-    decider = show_decider(full, (cur.get('user') or {}).get('login') or '', cur.get('body'), base, _author_lookup(acct))
-    if not on_team(login, base) or person_of(login, base).lower() != decider.lower():
-        raise Problem(403, f'This one is {decider}\u2019s to decide.', 'not_decider')
     rows = _issue_comments(acct, full, number, cur.get('comments') or 0)
     said = [b for w, b in _comment_rows(rows) if w.lower() in BUILDERS]
     sw, how = switch_info(said, cur.get('body'))
+    decider = show_decider(full, (cur.get('user') or {}).get('login') or '', cur.get('body'), base, _author_lookup(acct), sw or how)
+    if not on_team(login, base) or person_of(login, base).lower() != decider.lower():
+        raise Problem(403, f'This one is {decider}\u2019s to decide.', 'not_decider')
     switched = bool(sw or how)
     by = '' if is_james(login, base) else f' (marked by @{login})'
     body = (f'Show-and-tell: approved \u2014 @{login}' if not by else f'Show-and-tell: James approved{by}') + ('\n\nBuilder: remove the switch (on for everyone by default), merge, then close this issue.' if switched else '')
@@ -6278,7 +6283,8 @@ def withdraw_for(acct, full, kind, state, state_reason, names, author, body, pai
     opener = filer_person(full, author, body, base, look)
     said = [b for w, b in pairs if (w or '').lower() in BUILDERS]
     switched = item_switched(names, said, [b for _, b in pairs], body)
-    decider = show_decider(full, author, body, base, look) if kind == 'feature' else ''
+    sw, how = switch_info(said, body)
+    decider = show_decider(full, author, body, base, look, sw or how or app_switch_line([b for _, b in pairs])) if kind == 'feature' else ''
     return withdraw_plan(kind, state, state_reason, names, switched, opener, person_of(viewer, base) if viewer else '', decider, base)
 
 
@@ -6429,11 +6435,29 @@ def filer_person(repo, author, body=None, base=None, author_of=None, depth=0):
     return person_of(author, base) if on_team(author, base) else None
 
 
-def show_decider(repo, author, body=None, base=None, author_of=None):
-    """Who says yes or no at this feature's show-and-tell (a team name)."""
+# 0.68.0 (Miguel, 7 Dec 2026): a `Switch: <ns>:<id>` whose namespace is one of these is the shell's, not an app's.
+SHELL_SWITCH_NS = frozenset({'tg-style', 'wizard', 'shell', 'wizard-os', 'wizard-ux', 'wizard-shell'})
+APP_SWITCH_ID = re.compile(r'^\s*([a-z0-9][a-z0-9-]{0,63}):([a-z0-9][a-z0-9-]{0,63})(?![a-z0-9:/-])', re.I)
+
+
+def app_switch_app(switch, base=None):
+    """0.68.0: the app id of an app switch ('clips-pipeline:edit-progress' -> 'clips-pipeline'), else None: shell
+    tweaks (`wizard/image-zoom`, `miguel/x`), shell namespaces (`tg-style:app-popups`), core repos, 'none', words."""
+    m = APP_SWITCH_ID.match(str(switch or ''))
+    if not m:
+        return None
+    ns = m.group(1).lower()
+    if ns in SHELL_SWITCH_NS or ns in set((base or policy_base())['core_repos']):
+        return None
+    return ns
+
+
+def show_decider(repo, author, body=None, base=None, author_of=None, switch=None):
+    """Who says yes or no at this feature's show-and-tell (a team name). 0.68.0 (Miguel, 7 Dec): a core-repo feature
+    whose switch belongs to an app (`Switch: clips-pipeline:edit-progress`) is an app feature: its filer decides."""
     base = base or policy_base()
     sd = base.get('show_deciders') or POLICY_DEFAULT['show_deciders']
-    if is_core(repo, base):
+    if is_core(repo, base) and not app_switch_app(switch, base):
         return sd['core']
     return filer_person(repo, author, body, base, author_of) or sd['default']
 
@@ -6578,7 +6602,8 @@ def idea_groups(items, base=None, gone=()):
         live = [m for m in members if m['id'].lower() not in low_gone]
         if not live:
             continue
-        dec = core if len(members) > 1 and any(is_core(m['repo'], base) for m in members) else members[0]['decider']
+        dec = (core if len(members) > 1 and any(is_core(m['repo'], base) and not app_switch_app(m.get('switch'), base) for m in members)
+               else members[0]['decider'])
         info = {'idea': live[0]['id'], 'parts': [m['id'] for m in live], 'all': [m['id'] for m in members], 'decider': dec,
                 'auto_at': show_auto_at(members, dec)}
         for m in live:
@@ -6617,7 +6642,7 @@ def _show_items(acct, base, refresh=False):
             sw, how = switch_info(said, n.get('body'))
             items.append({'id': f"{repo}#{n['number']}", 'repo': repo, 'number': n['number'], 'title': n.get('title'),
                           'url': n.get('url'), 'category': 'core' if is_core(repo, base) else 'app',
-                          'decider': show_decider(repo, author, n.get('body'), base, look),
+                          'decider': show_decider(repo, author, n.get('body'), base, look, sw or how),
                           'opener': filer_person(repo, author, n.get('body'), base, look) or person_of(author, base),
                           'created_at': n.get('createdAt'), 'since': show_since(n), 'switch': sw or how, **show_pitch(said, n.get('body')),
                           # a stranger's comment never joins anything: the team, their agents and the builder only
@@ -6793,7 +6818,12 @@ def decide(person, args, agent=False):
     if not waits and not (multi and _decided_same(cur, decision)):
         raise Problem(409, 'This is not waiting for a yes or no any more. Refresh to see the latest.', 'not_show')
     author = (cur.get('user') or {}).get('login') or ''
-    decider = idea['decider'] if multi else show_decider(full, author, cur.get('body'), base, _author_lookup(acct))
+    if multi:
+        decider = idea['decider']
+    else:
+        d_rows = _comment_rows(_issue_comments(acct, full, number, cur.get('comments') or 0))
+        d_sw, d_how = switch_info([b for w, b in d_rows if is_builder_login(w, base)], cur.get('body'))
+        decider = show_decider(full, author, cur.get('body'), base, _author_lookup(acct), d_sw or d_how)
     me = person_of(login, base)
     behalf = bool(args.get('on_behalf')) and me.lower() != decider.lower()
     if behalf:
