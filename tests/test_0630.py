@@ -34,16 +34,15 @@ class Accounts(unittest.TestCase):
         s = fresh()
         q = s._allowance({'quota_used_pct': 5.0, 'quota_resets_at': NOW + 3 * 3600, 'quota_accounts': ACCTS}, now=NOW)
         self.assertEqual(q['status'], 'fine')
-        self.assertTrue(q['say'].startswith('5% used on the account with the most room'), q['say'])
-        self.assertIn('3 accounts: b-max 5% (in use), oscar-max 91% (resets ', q['say'])
-        self.assertIn('miguel-max 99% (resets ', q['say'])
+        self.assertTrue(q['say'].startswith('Room left on 2 of 3 accounts; the builder moves on at 95%.'), q['say'])
+        self.assertIn('Used: b-max 5% (in use), oscar-max 91%, miguel-max 99% (full, resets ', q['say'])
 
     def test_every_account_full_is_the_limit(self):
         s = fresh()
         full = [{**a, 'used_pct': 99, 'in_use': a['label'] == 'oscar-max'} for a in ACCTS]
         q = s._allowance({'quota_used_pct': 99, 'quota_resets_at': NOW + 2 * 86400, 'quota_accounts': full}, now=NOW)
         self.assertEqual(q['status'], 'limit')
-        self.assertIn('everything is on hold until the first account resets', q['say'])
+        self.assertIn('everything is on hold until the earliest account resets', q['say'])
 
     def test_one_account_reads_as_before(self):
         s = fresh()

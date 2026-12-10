@@ -19,9 +19,9 @@ def fresh():
 WORK = {'pool': 0, 'held': 0, 'repos': 0, 'top_repo': 0, 'top_name': '', 'waiting': 0, 'oldest_h': 0, 'over_day': 0}
 SV = {'hours': 54.3, 'cpus': 8, 'mem_total_mb': 32094, 'workers': 20, 'test_boxes': 2, 'workers_busy_now': 0,
       'cpu_busy_p50': 46.2, 'held_pct': 25, 'mem_free_p5_mb': 23592, 'disk_used_pct': 47.8, 'test_box_busy_pct': 57,
-      'tester_wait_pct': 0, 'workers_enabled': 20, 'workers_fit': 9, 'quota_used_pct': 94.0, 'quota_resets_at': 4102444800,
+      'tester_wait_pct': 0, 'workers_enabled': 20, 'workers_fit': 9, 'quota_used_pct': 96.0, 'quota_resets_at': 4102444800,
       'test_box_leaks': 4, 'test_box_leak_min': 145, 'verdict': 'upgrade', 'test_box_verdict': 'fine',
-      'quota_accounts': [{'label': 'b-max', 'used_pct': 94, 'in_use': True}, {'label': 'oscar-max', 'used_pct': 0, 'in_use': False}]}
+      'quota_accounts': [{'label': 'b-max', 'used_pct': 96, 'in_use': True}, {'label': 'oscar-max', 'used_pct': 99, 'in_use': False}]}
 EST = {'hours': 0.0, 'limit': 'test_boxes', 'repo_workers': 6, 'test_boxes': 2, 'pool': 0}
 
 
@@ -35,8 +35,8 @@ class IdleIsNotHeldBack(unittest.TestCase):
         self.assertIn('held for resources 25%', by['server'])
         self.assertTrue(by['test_boxes'].startswith('Nothing waits for one now.'))
         self.assertTrue(by['allowance'].startswith('Nothing waits on it now.'))
-        self.assertIn('the account in use', by['allowance'])
-        self.assertTrue(r['slowest'].startswith('Nothing to build right now. New features approved now would wait until'))
+        self.assertIn('Every account is at 95% or more', by['allowance'])
+        self.assertTrue(r['slowest'].startswith('Nothing to build right now. Everything would wait until an account resets'))
         self.assertEqual(r['help'], 'Nothing; the builder is out of work.')
 
     def test_busy_still_names_the_limits(self):
@@ -53,10 +53,13 @@ class IdleIsNotHeldBack(unittest.TestCase):
         r = s.builder_bottlenecks(WORK, {**SV, 'test_boxes_leaked_now': 1}, EST)
         self.assertEqual({x['key']: x['status'] for x in r['rows']}['test_boxes'], 'tight')
 
-    def test_most_room_only_when_true(self):
-        s = fresh()
+    def test_one_account_with_room_is_not_a_hold(self):
+        s = fresh()   # 0.68.1: the pool decides; one account under 95% means the builder still runs
         sv = {**SV, 'quota_accounts': [{'label': 'a', 'used_pct': 94, 'in_use': True}, {'label': 'b', 'used_pct': 100, 'in_use': False, 'resets_at': 0}]}
-        self.assertIn('the account with the most room', s._allowance(sv)['say'])
+        q = s._allowance(sv)
+        self.assertEqual(q['status'], 'tight')
+        self.assertNotIn('on hold', q['say'])
+        self.assertIn('Used: a 94% (in use), b 100% (full).', q['say'])
 
     def test_chip_drops_server_word_when_out_of_work(self):
         self.assertIn("const svWord = w.pool && sv && !sv.stale && SERVER_WORD[sv.verdict];", JS)
