@@ -161,8 +161,8 @@ class Allowance(unittest.TestCase):
 
     def test_the_limit_when_work_is_on_hold(self):
         s = fresh()
-        q = self.q(s, 86, 3)
-        self.assertEqual((q['status'], q['say']), ('limit', '86% used: new features are on hold until it resets Mon 30 Nov.'))
+        q = self.q(s, 86, 3)   # 0.68.1: no feature reserve, so 85-95% is tight, never on hold
+        self.assertEqual((q['status'], q['say']), ('tight', '86% used: tight, the builder stops at 95%; resets Mon 30 Nov.'))
         q = self.q(s, 96, 1)
         self.assertEqual((q['status'], q['say']), ('limit', '96% used: everything is on hold until it resets Mon 30 Nov.'))
 
@@ -173,8 +173,12 @@ class Allowance(unittest.TestCase):
         self.assertEqual((by['allowance']['name'], by['allowance']['status']), ('Claude allowance', 'tight'))
         self.assertNotIn('Claude subscription', out['help'])
         out, by = rows(s, res={**RES, 'quota_used_pct': 88, 'quota_pct_per_hour': 3.2, 'quota_hours_left': 4, 'quota_resets_at': far})
+        self.assertEqual(by['allowance']['status'], 'tight')
+        self.assertNotIn('Claude allowance', out['slowest'])
+        self.assertNotIn('Claude subscription', out['help'])
+        out, by = rows(s, res={**RES, 'quota_used_pct': 96, 'quota_pct_per_hour': 3.2, 'quota_hours_left': 0, 'quota_resets_at': far})
         self.assertEqual(by['allowance']['status'], 'limit')
-        self.assertTrue(out['slowest'].startswith('Slowest part: the Claude allowance. New features are on hold until it resets'), out['slowest'])
+        self.assertTrue(out['slowest'].startswith('Slowest part: the Claude allowance. Everything is on hold until it resets'), out['slowest'])
         self.assertTrue(out['help'].startswith('Another Claude subscription for the builder, or a slower pace.'), out['help'])
         self.assertEqual([r['key'] for r in out['rows']][-1], 'allowance')
 
@@ -189,8 +193,8 @@ class Allowance(unittest.TestCase):
 class Versions(unittest.TestCase):
     def test_version(self):
         s = fresh()
-        self.assertEqual(s.VERSION, '0.68.0')
-        self.assertIn("const PAGE_VERSION = '0.68.0';", APPJS)
+        self.assertEqual(s.VERSION, '0.68.1')
+        self.assertIn("const PAGE_VERSION = '0.68.1';", APPJS)
 
 
 if __name__ == '__main__':

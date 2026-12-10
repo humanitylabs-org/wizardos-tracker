@@ -35,7 +35,7 @@ DATA = Path(os.environ.get('DATA_DIR', ROOT / '.data'))
 PRIVATE = DATA / 'private'
 SOURCE_REPO = 'humanitylabs-org/wizardos-tracker'  # 0.16.1: moved from oscarhenrycollins/wizardos-tracker to the org
 APP_ID = 'wizardos-tracker'  # 0.13.7: id follows the name WizardOS Tracker (was wizard-os-tracker, before that board)
-VERSION = '0.68.0'
+VERSION = '0.68.1'
 BOX_WAIT_LIMIT = 5   # 0.66.2: % of samples testers waited for a test box before the box row can be the limit
 USER_AGENT = 'wizardos-tracker/' + VERSION + ' (+https://github.com/' + SOURCE_REPO + ')'
 GITHUB = os.environ.get('GITHUB_API', 'https://api.github.com').rstrip('/')
@@ -5044,56 +5044,79 @@ def _day(epoch):
     return f"{time.strftime('%a', t)} {t.tm_mday} {time.strftime('%b', t)}"
 
 
-def _accounts_say(sv, now):
-    """0.63.0: ' 3 accounts: b-max 5% (in use), oscar-max 91% (resets Sat 28 Nov), miguel-max 99% (resets Mon 30 Nov).'
-    or '' with fewer than two accounts reported."""
-    accts = (sv or {}).get('quota_accounts') or []
-    if len(accts) < 2:
-        return ''
+QUOTA_STOP = 95   # 0.68.1: the builder leaves an account at 95% used (builder-tick QUOTA_HOLD) and has no feature reserve
+
+
+def _pool_allowance(sv, now):
+    """0.68.1 (Miguel, 10 Dec: the row put new features on hold at 91% on the account in use while two others had
+    room and the builder kept picking features): with two or more accounts the builder moves to the next one under 95%,
+    so the row judges the whole pool. THE LIMIT only when every account is at 95% or more (everything waits for the
+    earliest reset); TIGHT when at this pace the pool's room runs out before the next account resets, or every account
+    is 85% used or more; else FINE. Never 'new features on hold': the builder keeps no reserve for them."""
+    accts = sv['quota_accounts']
+    resets = sorted(a['resets_at'] for a in accts if isinstance(a.get('resets_at'), (int, float)) and a['resets_at'] > now)
+    nxt = _day(resets[0]) if resets else ''
+    room = sum(max(0, QUOTA_STOP - a['used_pct']) for a in accts)
+    open_n = sum(1 for a in accts if a['used_pct'] < QUOTA_STOP)
     parts = []
-    for a in sorted(accts, key=lambda a: (not a['in_use'], a['used_pct'])):
-        tail = ' (in use)' if a['in_use'] else f" (resets {_day(a['resets_at'])})" if a['used_pct'] >= 85 and a['resets_at'] and a['resets_at'] > now else ''
+    for a in sorted(accts, key=lambda a: a['used_pct']):
+        full = a['used_pct'] >= QUOTA_STOP
+        rs = a.get('resets_at')
+        tail = ' (in use)' if a['in_use'] and not full else \
+            (f" (full, resets {_day(rs)})" if isinstance(rs, (int, float)) and rs > now else ' (full)') if full else ''
         parts.append(f"{a['label']} {int(round(a['used_pct']))}%{tail}")
-    return f" {len(accts)} accounts: {', '.join(parts)}."
+    used_s = f"Used: {', '.join(parts)}."
+    if not open_n:
+        until = f' until the earliest account resets {nxt}' if nxt else ' until an account resets'
+        return {'status': 'limit', 'hold': f'Everything is on hold{until}.',
+                'say': f'Every account is at {QUOTA_STOP}% or more: everything is on hold{until}. {used_s}'}
+    head = (f'Room left on all {len(accts)} accounts' if open_n == len(accts) else
+            f'Room left on {open_n} of {len(accts)} accounts') + f'; the builder moves on at {QUOTA_STOP}%. {used_s}'
+    per = sv.get('quota_pct_per_hour')
+    status, pace = 'fine', ''
+    if isinstance(per, (int, float)) and per > 0:
+        hours = room / per
+        if resets and now + hours * 3600 < resets[0]:
+            status, pace = 'tight', f' At this pace the pool runs out in about {_wait_word(hours)}, before the next account resets {nxt}.'
+        elif resets:
+            pace = f' At this pace the pool lasts until the next account resets {nxt}.'
+        else:
+            pace = f' At this pace the pool lasts about {_wait_word(hours)}.'
+    if status == 'fine' and all(a['used_pct'] >= 85 for a in accts):
+        status = 'tight'
+        pace = ' Every account is 85% used or more, so it is tight.' + pace
+    return {'status': status, 'say': head + pace, 'hold': ''}
 
 
 def _allowance(sv, now=None):
     """0.59.0: the Claude allowance row from the builder server's report -> {'status', 'say', 'hold'} or None when the
-    report has no quota_used_pct. THE LIMIT from 85% used (the builder holds new features there, and everything from
-    95%); TIGHT when at this pace it runs out before it resets; else FINE. 0.63.0 (Miguel, 27 Nov): the builder's runs
-    use every Claude account in its pool, so quota_used_pct is the account it can use now (the one with the most room)
-    and the row names every account with its own figure."""
+    report has no quota_used_pct. 0.68.1: with two or more accounts the row judges the whole pool (_pool_allowance).
+    One account: THE LIMIT from 95% used (the builder stops there; there is no feature reserve, so nothing is held at
+    85%); TIGHT from 85% used, or when at this pace it runs out before it resets; else FINE."""
     used = (sv or {}).get('quota_used_pct')
     if not isinstance(used, (int, float)):
         return None
     now = now or time.time()
+    if len(sv.get('quota_accounts') or []) >= 2:
+        return _pool_allowance(sv, now)
     resets, left = sv.get('quota_resets_at'), sv.get('quota_hours_left')
     day = _day(resets) if isinstance(resets, (int, float)) and resets > now else ''
-    many = len(sv.get('quota_accounts') or []) >= 2
-    # 0.65.0: 'the most room' only when it is true (29 Nov: it read 94% next to an account at 0%)
-    roomier = any(isinstance(a.get('used_pct'), (int, float)) and a['used_pct'] < used for a in sv.get('quota_accounts') or [])
-    u = (f'{int(round(used))}% used on the account in use' if many and roomier else
-         f'{int(round(used))}% used on the account with the most room' if many else f'{int(round(used))}% used')
-    accts = _accounts_say(sv, now)
+    u = f'{int(round(used))}% used'
     reset_s = f'; resets {day}' if day else ''
     until = f' until it resets {day}' if day else ' until it resets'
-    if many:
-        until = f' until the first account resets {day}' if day else ' until an account resets'
-        reset_s = ''
-    if used >= 95:
+    if used >= QUOTA_STOP:
         hold = f'Everything is on hold{until}.'
-        return {'status': 'limit', 'say': f'{u}: everything is on hold{until}.{accts}', 'hold': hold}
+        return {'status': 'limit', 'say': f'{u}: everything is on hold{until}.', 'hold': hold}
     if used >= 85:
-        hold = f'New features are on hold{until}.'
-        return {'status': 'limit', 'say': f'{u}: new features are on hold{until}.{accts}', 'hold': hold}
+        return {'status': 'tight', 'say': f'{u}: tight, the builder stops at {QUOTA_STOP}%{reset_s}.', 'hold': ''}
     if isinstance(left, (int, float)) and left >= 0:
         runs_out = f'at this pace it runs out in about {_wait_word(left)}' if left >= 1 else 'at this pace it runs out within the hour'
         if day and now + left * 3600 < resets:
-            return {'status': 'tight', 'say': f'{u}, {runs_out}{reset_s}.{accts}', 'hold': ''}
+            return {'status': 'tight', 'say': f'{u}, {runs_out}{reset_s}.', 'hold': ''}
         if day:
-            return {'status': 'fine', 'say': f'{u}; at this pace it lasts until it resets {day}.{accts}', 'hold': ''}
-        return {'status': 'fine', 'say': f'{u}, {runs_out}.{accts}', 'hold': ''}
-    return {'status': 'fine', 'say': f'{u}{reset_s}.{accts}', 'hold': ''}
+            return {'status': 'fine', 'say': f'{u}; at this pace it lasts until it resets {day}.', 'hold': ''}
+        return {'status': 'fine', 'say': f'{u}, {runs_out}.', 'hold': ''}
+    return {'status': 'fine', 'say': f'{u}{reset_s}.', 'hold': ''}
 
 
 def _and(names):
@@ -5130,8 +5153,8 @@ def builder_bottlenecks(work, server, est):
     'measuring' until the builder host has an hour of samples. 0.59.0: WAITING LONGEST (only when the builder reports
     waiting / oldest_h / over_day) — fine when nothing was filed more than 24 hours ago, tight when some were, the
     limit when many were (10 or more, or at least half of what waits and 3 or more). CLAUDE ALLOWANCE (only when the
-    server report has quota_used_pct) — the limit from 85% used (new features on hold; everything from 95%), tight
-    when at this pace it runs out before it resets; when it is the limit it is the slowest part and the help says
+    server report has quota_used_pct) — 0.68.1: the limit only when every account in the pool is at 95% (one account:
+    at 95%), tight when at this pace the room runs out before a reset; when it is the limit it is the slowest part and the help says
     'Another Claude subscription for the builder, or a slower pace.' 0.60.0 (Miguel, 25 Nov: the pop-up said 'Nothing
     is holding the builder back.' above rows that read 'The limit'): the one sentence names EVERY row at the limit, the
     most binding first (the Claude allowance, what bounds the estimate, the server, the test boxes, the workers, a

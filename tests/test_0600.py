@@ -52,8 +52,8 @@ class OneSentence(unittest.TestCase):
         self.assertEqual(out['help'], 'A bigger server (this one has 4 CPU, 16 GB). Another test box.')
         far = __import__('time').time() + 5 * 86400
         out, by = rows(s, work={**WORK, **LATE, 'held': 200},
-                       res={**RES, **BOXES, **SERVER, 'quota_used_pct': 88, 'quota_pct_per_hour': 3, 'quota_hours_left': 4, 'quota_resets_at': far})
-        self.assertTrue(out['slowest'].startswith('Slowest part: the Claude allowance. New features are on hold until it resets'), out['slowest'])
+                       res={**RES, **BOXES, **SERVER, 'quota_used_pct': 96, 'quota_pct_per_hour': 3, 'quota_hours_left': 0, 'quota_resets_at': far})
+        self.assertTrue(out['slowest'].startswith('Slowest part: the Claude allowance. Everything is on hold until it resets'), out['slowest'])
         self.assertTrue(out['slowest'].endswith('Also at the limit: the server, the 2 test boxes and a yes or no from a person. '
                                                 '47 of 78 items have waited more than a day.'), out['slowest'])
         self.assertEqual(out['help'], 'Another Claude subscription for the builder, or a slower pace. A bigger server (this one has 4 CPU, 16 GB). '
@@ -176,7 +176,7 @@ class StuckTestBox(unittest.TestCase):
 
 class Versions(unittest.TestCase):
     def test_version(self):
-        self.assertIn("VERSION = '0.68.0'", (ROOT / 'app/server.py').read_text())
+        self.assertIn("VERSION = '0.68.1'", (ROOT / 'app/server.py').read_text())
         self.assertIn('**0.60.0**', (ROOT / 'wizard.md').read_text())
 
 
