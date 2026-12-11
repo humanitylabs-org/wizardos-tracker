@@ -35,7 +35,7 @@ DATA = Path(os.environ.get('DATA_DIR', ROOT / '.data'))
 PRIVATE = DATA / 'private'
 SOURCE_REPO = 'humanitylabs-org/wizardos-tracker'  # 0.16.1: moved from oscarhenrycollins/wizardos-tracker to the org
 APP_ID = 'wizardos-tracker'  # 0.13.7: id follows the name WizardOS Tracker (was wizard-os-tracker, before that board)
-VERSION = '0.68.1'
+VERSION = '0.68.2'
 BOX_WAIT_LIMIT = 5   # 0.66.2: % of samples testers waited for a test box before the box row can be the limit
 USER_AGENT = 'wizardos-tracker/' + VERSION + ' (+https://github.com/' + SOURCE_REPO + ')'
 GITHUB = os.environ.get('GITHUB_API', 'https://api.github.com').rstrip('/')
@@ -6539,7 +6539,8 @@ def show_pitch(builder_bodies, issue_body=None):
     return {'pitch': pitch, 'before': shots['before'][:3], 'after': shots['after'][:3]}
 
 
-DECIDE_Q = 'label:"show-and-tell" -label:goal'
+# 0.68.2 (Miguel, 11 Dec): archived repos are read-only, so nobody can say yes or no there; telegram#80 sat in his queue.
+DECIDE_Q = 'label:"show-and-tell" -label:goal archived:false'
 # 0.51.0 approved an idea filed by its own decider after 7 quiet days. 0.66.5 (Miguel, 1 Dec 2026,
 # wizardos-tracker#170; James: experimental switches must never reach everyone without a yes) drops that rule: silence
 # is never a yes. Ideas never approve themselves; only the decider's yes turns a switch on for everyone. `auto_at` is
