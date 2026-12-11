@@ -176,7 +176,7 @@ class StuckTestBox(unittest.TestCase):
 
 class Versions(unittest.TestCase):
     def test_version(self):
-        self.assertIn("VERSION = '0.68.2'", (ROOT / 'app/server.py').read_text())
+        self.assertIn("VERSION = '0.68.3'", (ROOT / 'app/server.py').read_text())
         self.assertIn('**0.60.0**', (ROOT / 'wizard.md').read_text())
 
 

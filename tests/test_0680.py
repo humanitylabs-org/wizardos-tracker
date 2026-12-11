@@ -22,10 +22,11 @@ class AppSwitchDecider(unittest.TestCase):
         reset()
         people()
 
+    # 0.68.3: Clips Pipeline now has its own decider (James, app_deciders), so these use another app's switch
     def test_app_switch_in_core_is_the_filer(self):
-        self.assertEqual(S.show_decider(OS_, 'mistermizel', '', switch='clips-pipeline:edit-progress'), 'Miguel')
+        self.assertEqual(S.show_decider(OS_, 'mistermizel', '', switch='second-hand:edit-progress'), 'Miguel')
         self.assertEqual(S.show_decider(OS_, 'JanMesaric', '', switch='wizard-calendar:reminders'), 'Jan')
-        self.assertEqual(S.show_decider(OS_, 'stranger', '', switch='clips-pipeline:range-select'), 'Miguel')   # default
+        self.assertEqual(S.show_decider(OS_, 'stranger', '', switch='second-hand:range-select'), 'Miguel')   # default
 
     def test_shell_switches_stay_james(self):
         for sw in ('wizard/image-zoom', 'miguel/tg-sizing', 'tg-style:app-popups', 'wizard-os:thing', None, '',
@@ -52,7 +53,7 @@ class AppSwitchDecider(unittest.TestCase):
         self.assertEqual(g[f'{OS_}#2'.lower()]['decider'], 'James')
 
     def test_show_items_use_the_switch(self):
-        nodes = [piece(1, OS_, 1, switch='clips-pipeline:edit-progress'), piece(2, OS_, 2, switch='wizard/image-zoom'),
+        nodes = [piece(1, OS_, 1, switch='second-hand:edit-progress'), piece(2, OS_, 2, switch='wizard/image-zoom'),
                  piece(3, OS_, 3, switch='tg-style:app-popups')]
         old = S._view_nodes
         S._view_nodes = lambda *a, **k: (nodes, len(nodes))
@@ -67,7 +68,7 @@ class AppSwitchDecider(unittest.TestCase):
         seen, old = [], S.withdraw_plan
         S.withdraw_plan = lambda *a, **k: seen.append(a[7]) or {}
         try:
-            for sw in ('clips-pipeline:edit-progress', 'wizard/image-zoom', 'tg-style:app-popups'):
+            for sw in ('second-hand:edit-progress', 'wizard/image-zoom', 'tg-style:app-popups'):
                 S.withdraw_for({'token': 'x'}, OS_, 'feature', 'open', None, ['feature', 'show-and-tell'], 'mistermizel', '',
                                [(BOT, f'Switch: {sw}')], 'mistermizel', S.policy_base())
         finally:

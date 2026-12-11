@@ -17,11 +17,11 @@ ORG = 'humanitylabs-org'
 
 class Version(unittest.TestCase):
     def test_version(self):
-        self.assertEqual(S.VERSION, '0.68.2')
-        self.assertIn("const PAGE_VERSION = '0.68.2';", JS)
-        self.assertIn("version: '0.68.2' });", JS)
-        self.assertEqual(json.loads((ROOT / 'runtipi/config.json').read_text())['version'], '0.68.2')
-        self.assertEqual(json.loads((ROOT / 'openapi.json').read_text())['info']['version'], '0.68.2')
+        self.assertEqual(S.VERSION, '0.68.3')
+        self.assertIn("const PAGE_VERSION = '0.68.3';", JS)
+        self.assertIn("version: '0.68.3' });", JS)
+        self.assertEqual(json.loads((ROOT / 'runtipi/config.json').read_text())['version'], '0.68.3')
+        self.assertEqual(json.loads((ROOT / 'openapi.json').read_text())['info']['version'], '0.68.3')
         self.assertIn('**0.66.5**', (ROOT / 'wizard.md').read_text())
 
 

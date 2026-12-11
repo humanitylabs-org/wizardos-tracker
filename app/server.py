@@ -35,7 +35,7 @@ DATA = Path(os.environ.get('DATA_DIR', ROOT / '.data'))
 PRIVATE = DATA / 'private'
 SOURCE_REPO = 'humanitylabs-org/wizardos-tracker'  # 0.16.1: moved from oscarhenrycollins/wizardos-tracker to the org
 APP_ID = 'wizardos-tracker'  # 0.13.7: id follows the name WizardOS Tracker (was wizard-os-tracker, before that board)
-VERSION = '0.68.2'
+VERSION = '0.68.3'
 BOX_WAIT_LIMIT = 5   # 0.66.2: % of samples testers waited for a test box before the box row can be the limit
 USER_AGENT = 'wizardos-tracker/' + VERSION + ' (+https://github.com/' + SOURCE_REPO + ')'
 GITHUB = os.environ.get('GITHUB_API', 'https://api.github.com').rstrip('/')
@@ -4291,6 +4291,10 @@ POLICY_DEFAULT = {
     # their own); apps: the person who filed it (an agent's filing -> its person). default: an app feature filed by the
     # builder bot whose linked item has no team filer. DATA_DIR/policy.json `show_deciders` overrides.
     'show_deciders': {'core': 'James', 'apps': 'filer', 'default': 'Miguel'},
+    # 0.68.3 (Miguel, 11 Dec 2026): an app whose design one person owns: its features' show-and-tell goes to that
+    # person whoever filed them (Clips Pipeline -> James; Nolan's and Miguel's Clips ideas sat in Miguel's queue).
+    # DATA_DIR/policy.json `app_deciders` ({app id: team name}) overrides.
+    'app_deciders': {'clips-pipeline': 'James'},
     # 0.35.0: who cuts a Mac build and signs a phone release (team names): a Human review item that needs one waits on them
     'release_people': {'mac': ['James'], 'phone': ['James']},
 }
@@ -4448,8 +4452,11 @@ def policy_base():
     if isinstance(over.get('release_people'), dict):
         rp.update({k: [str(x) for x in v if isinstance(x, str) and x.strip()] for k, v in over['release_people'].items()
                    if k in rp and isinstance(v, list)})
+    ad = dict(POLICY_DEFAULT['app_deciders'])
+    if isinstance(over.get('app_deciders'), dict):
+        ad = {str(k).lower(): str(v).strip()[:40] for k, v in over['app_deciders'].items() if isinstance(v, str) and v.strip()}
     return {'team': team, 'builder': builder, 'open': opn, 'targets': _targets(over.get('targets')), 'core_repos': core,
-            'core_approvers': ca, 'release_people': rp, 'show_deciders': sd,
+            'core_approvers': ca, 'release_people': rp, 'show_deciders': sd, 'app_deciders': ad,
             'since': _since(over.get('since'))[0],
             'core_approval_not_needed_since': _cutover(over.get('core_approval_not_needed_since'))[0],
             'human_reviews': hr if isinstance(hr, int) and not isinstance(hr, bool) and hr in (1, 2) else POLICY_DEFAULT['human_reviews']}
@@ -6480,8 +6487,12 @@ def show_decider(repo, author, body=None, base=None, author_of=None, switch=None
     whose switch belongs to an app (`Switch: clips-pipeline:edit-progress`) is an app feature: its filer decides."""
     base = base or policy_base()
     sd = base.get('show_deciders') or POLICY_DEFAULT['show_deciders']
-    if is_core(repo, base) and not app_switch_app(switch, base):
+    app = app_switch_app(switch, base)
+    if is_core(repo, base) and not app:
         return sd['core']
+    owner = (base.get('app_deciders') or {}).get((app or '').lower())
+    if owner:
+        return owner
     return filer_person(repo, author, body, base, author_of) or sd['default']
 
 
