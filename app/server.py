@@ -35,7 +35,7 @@ DATA = Path(os.environ.get('DATA_DIR', ROOT / '.data'))
 PRIVATE = DATA / 'private'
 SOURCE_REPO = 'humanitylabs-org/wizardos-tracker'  # 0.16.1: moved from oscarhenrycollins/wizardos-tracker to the org
 APP_ID = 'wizardos-tracker'  # 0.13.7: id follows the name WizardOS Tracker (was wizard-os-tracker, before that board)
-VERSION = '0.68.3'
+VERSION = '0.68.4'
 BOX_WAIT_LIMIT = 5   # 0.66.2: % of samples testers waited for a test box before the box row can be the limit
 USER_AGENT = 'wizardos-tracker/' + VERSION + ' (+https://github.com/' + SOURCE_REPO + ')'
 GITHUB = os.environ.get('GITHUB_API', 'https://api.github.com').rstrip('/')
@@ -2749,6 +2749,10 @@ def _view_nodes(token, q, heavy=False, limit=MAX_ITEMS, query=None):
     nodes, after, total = [], None, 0
     rest = query or PAGES[heavy]
     q = unhide_q(q)
+    # 0.68.4 (Miguel, 11 Dec): open work in an archived (read-only) repo can't move, so no open list shows it
+    # (telegram#80 still sat in Apps' "waiting for final approval" after 0.68.2 fixed only the decisions queue).
+    if 'is:open' in q and 'archived:' not in q:
+        q += ' archived:false'
     while len(nodes) < limit:
         data = graphql(token, rest, {'q': q, 'after': after}).get('data') or {}
         found = data.get('search') or {}
