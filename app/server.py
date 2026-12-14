@@ -4299,7 +4299,7 @@ POLICY_DEFAULT = {
     # person whoever filed them (Clips Pipeline -> James; Nolan's and Miguel's Clips ideas sat in Miguel's queue).
     # DATA_DIR/policy.json `app_deciders` ({app id: team name}) overrides.
     'app_deciders': {'clips-pipeline': 'James'},
-    # 0.69.0 (Miguel, 15 Dec 2026, wizardos-tracker#183; James gave Robert free rein on UX on the 7 Dec call): people
+    # 0.69.0 (Miguel, 15 Dec 2026, wizardos-tracker issue 183; James gave Robert free rein on UX on the 7 Dec call): people
     # whose own features (filed by them or their agent) are theirs to decide in core repos too, and pass with no
     # show-and-tell wait: the builder says yes for them as soon as the tester passed it (feature_flow.auto_yes).
     # DATA_DIR/policy.json `self_deciders` overrides.
@@ -4692,7 +4692,7 @@ def policy(person=None):
                                                'core': {'switch': f"off until {base['show_deciders']['core']} says yes", 'then': SHOW_LABEL,
                                                         'person': base['show_deciders']['core'], 'decider': base['show_deciders']['core'],
                                                         'yes': DEFAULT_LABEL, 'no': 'dropped + switch-remove', 'closed_by': 'builder'},
-                                               # 0.69.0 (Miguel, 15 Dec, #183): features filed by these people (or
+                                               # 0.69.0 (Miguel, 15 Dec, issue 183): features filed by these people (or
                                                # their agents) get the yes at hand-back: switch-default, no wait.
                                                'auto_yes': {'people': list(base.get('self_deciders') or []),
                                                             'why': 'James gave Robert free rein on UX changes (7 Dec call); Miguel, 15 Dec'},
