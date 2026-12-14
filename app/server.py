@@ -35,7 +35,7 @@ DATA = Path(os.environ.get('DATA_DIR', ROOT / '.data'))
 PRIVATE = DATA / 'private'
 SOURCE_REPO = 'humanitylabs-org/wizardos-tracker'  # 0.16.1: moved from oscarhenrycollins/wizardos-tracker to the org
 APP_ID = 'wizardos-tracker'  # 0.13.7: id follows the name WizardOS Tracker (was wizard-os-tracker, before that board)
-VERSION = '0.68.4'
+VERSION = '0.69.0'
 BOX_WAIT_LIMIT = 5   # 0.66.2: % of samples testers waited for a test box before the box row can be the limit
 USER_AGENT = 'wizardos-tracker/' + VERSION + ' (+https://github.com/' + SOURCE_REPO + ')'
 GITHUB = os.environ.get('GITHUB_API', 'https://api.github.com').rstrip('/')
@@ -4265,7 +4265,7 @@ POLICY_DEFAULT = {
         {'name': 'Miguel', 'logins': ['mistermizel'], 'agents': [{'login': 'oscarhenrycollins', 'name': 'Oscar'}], 'pronoun': 'he'},
         {'name': 'James', 'logins': ['jdefleur'], 'agents': [{'login': 'defleur-agents', 'name': 'Archimedes'}], 'pronoun': 'he'},
         {'name': 'Jan', 'logins': ['JanMesaric'], 'agents': [], 'pronoun': 'he'},
-        {'name': 'Robert', 'logins': ['hacalastudio'], 'agents': [], 'pronoun': 'he'},
+        {'name': 'Robert', 'logins': ['hacalastudio'], 'agents': [{'login': 'mynebularobot', 'name': 'Nebula'}], 'pronoun': 'he'},
     ],
     'builder': {'name': 'WizardOS Builder', 'logins': sorted(BUILDERS)},
     # Who may open and close items in each view: a list of team names, or "team" for everyone on it.
@@ -4299,6 +4299,11 @@ POLICY_DEFAULT = {
     # person whoever filed them (Clips Pipeline -> James; Nolan's and Miguel's Clips ideas sat in Miguel's queue).
     # DATA_DIR/policy.json `app_deciders` ({app id: team name}) overrides.
     'app_deciders': {'clips-pipeline': 'James'},
+    # 0.69.0 (Miguel, 15 Dec 2026, wizardos-tracker#183; James gave Robert free rein on UX on the 7 Dec call): people
+    # whose own features (filed by them or their agent) are theirs to decide in core repos too, and pass with no
+    # show-and-tell wait: the builder says yes for them as soon as the tester passed it (feature_flow.auto_yes).
+    # DATA_DIR/policy.json `self_deciders` overrides.
+    'self_deciders': ['Robert'],
     # 0.35.0: who cuts a Mac build and signs a phone release (team names): a Human review item that needs one waits on them
     'release_people': {'mac': ['James'], 'phone': ['James']},
 }
@@ -4459,8 +4464,10 @@ def policy_base():
     ad = dict(POLICY_DEFAULT['app_deciders'])
     if isinstance(over.get('app_deciders'), dict):
         ad = {str(k).lower(): str(v).strip()[:40] for k, v in over['app_deciders'].items() if isinstance(v, str) and v.strip()}
+    sf = over.get('self_deciders')
+    sf = [str(x).strip()[:40] for x in sf if isinstance(x, str) and x.strip()] if isinstance(sf, list) else list(POLICY_DEFAULT['self_deciders'])
     return {'team': team, 'builder': builder, 'open': opn, 'targets': _targets(over.get('targets')), 'core_repos': core,
-            'core_approvers': ca, 'release_people': rp, 'show_deciders': sd, 'app_deciders': ad,
+            'core_approvers': ca, 'release_people': rp, 'show_deciders': sd, 'app_deciders': ad, 'self_deciders': sf,
             'since': _since(over.get('since'))[0],
             'core_approval_not_needed_since': _cutover(over.get('core_approval_not_needed_since'))[0],
             'human_reviews': hr if isinstance(hr, int) and not isinstance(hr, bool) and hr in (1, 2) else POLICY_DEFAULT['human_reviews']}
@@ -4685,6 +4692,10 @@ def policy(person=None):
                                                'core': {'switch': f"off until {base['show_deciders']['core']} says yes", 'then': SHOW_LABEL,
                                                         'person': base['show_deciders']['core'], 'decider': base['show_deciders']['core'],
                                                         'yes': DEFAULT_LABEL, 'no': 'dropped + switch-remove', 'closed_by': 'builder'},
+                                               # 0.69.0 (Miguel, 15 Dec, #183): features filed by these people (or
+                                               # their agents) get the yes at hand-back: switch-default, no wait.
+                                               'auto_yes': {'people': list(base.get('self_deciders') or []),
+                                                            'why': 'James gave Robert free rein on UX changes (7 Dec call); Miguel, 15 Dec'},
                                                'decide': {'api': 'POST /api/decide {repo, number, decision: yes|no, note}',
                                                           'mcp': 'board_decide', 'queue': 'GET /api/decisions'}},
                               'human_steps': ['pending approval (Feedback app reports from outside the team: any team member approves or declines)',
@@ -6493,6 +6504,10 @@ def show_decider(repo, author, body=None, base=None, author_of=None, switch=None
     sd = base.get('show_deciders') or POLICY_DEFAULT['show_deciders']
     app = app_switch_app(switch, base)
     if is_core(repo, base) and not app:
+        # 0.69.0: a self-decider's own feature (Robert's UX) is his, not James's.
+        mine = filer_person(repo, author, body, base, author_of)
+        if mine and mine.lower() in {n.lower() for n in base.get('self_deciders') or []}:
+            return mine
         return sd['core']
     owner = (base.get('app_deciders') or {}).get((app or '').lower())
     if owner:
