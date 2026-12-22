@@ -35,7 +35,7 @@ DATA = Path(os.environ.get('DATA_DIR', ROOT / '.data'))
 PRIVATE = DATA / 'private'
 SOURCE_REPO = 'humanitylabs-org/wizardos-tracker'  # 0.16.1: moved from oscarhenrycollins/wizardos-tracker to the org
 APP_ID = 'wizardos-tracker'  # 0.13.7: id follows the name WizardOS Tracker (was wizard-os-tracker, before that board)
-VERSION = '0.69.0'
+VERSION = '0.70.0'
 BOX_WAIT_LIMIT = 5   # 0.66.2: % of samples testers waited for a test box before the box row can be the limit
 USER_AGENT = 'wizardos-tracker/' + VERSION + ' (+https://github.com/' + SOURCE_REPO + ')'
 GITHUB = os.environ.get('GITHUB_API', 'https://api.github.com').rstrip('/')
@@ -4304,6 +4304,16 @@ POLICY_DEFAULT = {
     # show-and-tell wait: the builder says yes for them as soon as the tester passed it (feature_flow.auto_yes).
     # DATA_DIR/policy.json `self_deciders` overrides.
     'self_deciders': ['Robert'],
+    # 0.70.0 (Miguel, 22 Dec 2026, Make it the rule): work confined to one non-Classic Look's own folder in wizard-ux
+    # ships like an app bug fix: no Try new features switch, no show-and-tell; the builder's tester passes it before the
+    # merge and the builder closes it. Picking the Look is the opt-in. Look API additions in shared code also need no
+    # switch when read-only or additive, but keep normal code review. Classic and all other wizard-ux core work are
+    # unchanged. The builder recognises such an item by `label` (and checks the merged files at hand-back).
+    # DATA_DIR/policy.json `look_lane` overrides.
+    'look_lane': {'repo': 'wizard-ux', 'label': 'look',
+                  'paths': ['web/looks/<id>/'], 'except': ['web/looks/classic/'],
+                  'api_paths': ['web/core/looks.js', 'web/looks/look-api.js', 'web/looks/LOOKS.md', 'docs/LOOKS.md'],
+                  'since': '2026-12-22'},
     # 0.35.0: who cuts a Mac build and signs a phone release (team names): a Human review item that needs one waits on them
     'release_people': {'mac': ['James'], 'phone': ['James']},
 }
@@ -4466,8 +4476,19 @@ def policy_base():
         ad = {str(k).lower(): str(v).strip()[:40] for k, v in over['app_deciders'].items() if isinstance(v, str) and v.strip()}
     sf = over.get('self_deciders')
     sf = [str(x).strip()[:40] for x in sf if isinstance(x, str) and x.strip()] if isinstance(sf, list) else list(POLICY_DEFAULT['self_deciders'])
+    ll = dict(POLICY_DEFAULT['look_lane'])
+    if isinstance(over.get('look_lane'), dict):
+        lo = over['look_lane']
+        if isinstance(lo.get('label'), str) and NAME.match(lo['label'].strip()):
+            ll['label'] = lo['label'].strip()
+        for k in ('paths', 'except', 'api_paths'):
+            if isinstance(lo.get(k), list):
+                ll[k] = [str(x).strip()[:120] for x in lo[k] if isinstance(x, str) and x.strip()]
+        if lo.get('off') is True:
+            ll['off'] = True
     return {'team': team, 'builder': builder, 'open': opn, 'targets': _targets(over.get('targets')), 'core_repos': core,
             'core_approvers': ca, 'release_people': rp, 'show_deciders': sd, 'app_deciders': ad, 'self_deciders': sf,
+            'look_lane': ll,
             'since': _since(over.get('since'))[0],
             'core_approval_not_needed_since': _cutover(over.get('core_approval_not_needed_since'))[0],
             'human_reviews': hr if isinstance(hr, int) and not isinstance(hr, bool) and hr in (1, 2) else POLICY_DEFAULT['human_reviews']}
@@ -4696,6 +4717,20 @@ def policy(person=None):
                                                # their agents) get the yes at hand-back: switch-default, no wait.
                                                'auto_yes': {'people': list(base.get('self_deciders') or []),
                                                             'why': 'James gave Robert free rein on UX changes (7 Dec call); Miguel, 15 Dec'},
+                                               # 0.70.0 (Miguel, 22 Dec 2026): a Look's own folder ships like a bug.
+                                               'look': {'repo': base['look_lane']['repo'], 'label': base['look_lane']['label'],
+                                                        'paths': ['web/looks/<id>/ except classic'],
+                                                        'except': list(base['look_lane']['except']),
+                                                        'switch': 'none', 'then': "merged switched on after the builder's tester passed it",
+                                                        'show_and_tell': None, 'decider': None, 'closed_by': 'builder',
+                                                        'off': bool(base['look_lane'].get('off')),
+                                                        'why': 'Picking the Look is the opt-in; Miguel, 22 Dec 2026'},
+                                               'look_api': {'repo': base['look_lane']['repo'], 'label': base['look_lane']['label'],
+                                                            'paths': list(base['look_lane']['api_paths']),
+                                                            'when': 'read-only or additive Look API (no change to Classic or other shell behaviour)',
+                                                            'switch': 'none', 'review': 'normal non-author code review',
+                                                            'show_and_tell': None, 'decider': None, 'closed_by': 'builder',
+                                                            'why': 'Looks only call it once a Look asks; Miguel, 22 Dec 2026'},
                                                'decide': {'api': 'POST /api/decide {repo, number, decision: yes|no, note}',
                                                           'mcp': 'board_decide', 'queue': 'GET /api/decisions'}},
                               'human_steps': ['pending approval (Feedback app reports from outside the team: any team member approves or declines)',
